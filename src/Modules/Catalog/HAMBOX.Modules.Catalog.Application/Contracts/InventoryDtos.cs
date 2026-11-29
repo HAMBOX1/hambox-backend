@@ -2,7 +2,7 @@ namespace HAMBOX.Modules.Catalog.Application.Contracts;
 
 public sealed record ProductPlanDto(Guid Id, Guid ProductId, string Name, string Slug, int SortOrder, string Status);
 
-public sealed record ProductOptionDto(Guid Id, Guid OptionGroupId, string Value, string Label, int SortOrder, string? DescriptionHtml = null, bool ShowDescriptionInline = false);
+public sealed record ProductOptionDto(Guid Id, Guid OptionGroupId, string Value, string Label, int SortOrder, string? DescriptionHtml = null, bool ShowDescriptionInline = false, string? LabelAr = null);
 
 public sealed record ProductOptionGroupDto(
     Guid Id,
@@ -14,7 +14,8 @@ public sealed record ProductOptionGroupDto(
     bool IsRequired,
     IReadOnlyList<ProductOptionDto> Options,
     string? DescriptionHtml = null,
-    bool ShowDescriptionInline = false);
+    bool ShowDescriptionInline = false,
+    string? DisplayNameAr = null);
 
 /// <summary>Lightweight autocomplete suggestion for the "reuse a saved option group" combobox.</summary>
 public sealed record OptionGroupTemplateSummaryDto(Guid Id, string Name, int OptionCount);
@@ -59,7 +60,9 @@ public sealed record ProductVariantDto(
     string? DuplicateOfSku = null,
     decimal? SalePrice = null,
     DateTimeOffset? SaleStartsOn = null,
-    DateTimeOffset? SaleEndsOn = null);
+    DateTimeOffset? SaleEndsOn = null,
+    string NameEn = "",
+    string? NameAr = null);
 
 /// <summary>One possible complete combination of a product's options (one choice per group), and whether a variant already exists for it.</summary>
 public sealed record VariantCombinationDto(IReadOnlyList<Guid> OptionIds, IReadOnlyList<string> Labels, bool Exists);

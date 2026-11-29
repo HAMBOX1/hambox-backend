@@ -40,3 +40,20 @@ These need real third-party credentials or a browser and were **not** exercised:
   JavaScript (Google, Bing) see them; link-preview bots that do not (some social scrapers) fall back to the
   static `index.html`. Server-side prerendering is not implemented.
 - Gateway refunds are recorded manually (the money is returned in the gateway dashboard).
+
+## Catalog import update rules (added 2026-11-29)
+
+New focused unit tests in `tests/HAMBOX.UnitTests/Catalog/ImportExport`:
+
+- `ClientSheetsTests`: explicit `Operation`, `GroupRules`, `SortOrder`, `ClearFields` and `ReplaceOptions` parsing;
+  a 10,000-row Products-sheet parse + matcher scale check (under 60 seconds).
+- `CatalogImportUpdateRulesTests`: Move / Replace / Skip classification, before/after `ParentSku` changes, explicit
+  create conflicts, duplicate parent SKUs, duplicate variant combinations, preview counts/changes, stable parent SKU
+  export and repeated option-label deduplication in generated variant names.
+
+Rules and operator guidance: [CATALOG_IMPORT_UPDATE_RULES.md](CATALOG_IMPORT_UPDATE_RULES.md).
+
+Verification note: `dotnet test tests/HAMBOX.UnitTests/HAMBOX.UnitTests.csproj` could not run on this machine (only
+.NET SDK 8.0.303 is installed; the repo targets `net10.0`). Exact error:
+`error NETSDK1045: The current .NET SDK does not support targeting .NET 10.0.  Either target .NET 8.0 or lower, or use a version of the .NET SDK that supports .NET 10.0. Download the .NET SDK from https://aka.ms/dotnet/download`.
+No SDK was installed and no production source was changed.

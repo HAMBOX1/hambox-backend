@@ -10,13 +10,14 @@ public sealed class ProductOptionGroup : Entity, IAuditable
     {
     }
 
-    private ProductOptionGroup(Guid id, Guid productId, Guid? parentOptionId, string key, string displayName, int sortOrder, bool isRequired)
+    private ProductOptionGroup(Guid id, Guid productId, Guid? parentOptionId, string key, string displayName, int sortOrder, bool isRequired, string? displayNameAr)
         : base(id)
     {
         ProductId = productId;
         ParentOptionId = parentOptionId;
         Key = key;
         DisplayName = displayName;
+        DisplayNameAr = displayNameAr;
         SortOrder = sortOrder;
         IsRequired = isRequired;
     }
@@ -25,6 +26,7 @@ public sealed class ProductOptionGroup : Entity, IAuditable
     public Guid? ParentOptionId { get; private set; }
     public string Key { get; private set; } = string.Empty;
     public string DisplayName { get; private set; } = string.Empty;
+    public string? DisplayNameAr { get; private set; }
     public int SortOrder { get; private set; }
     public bool IsRequired { get; private set; }
 
@@ -42,16 +44,21 @@ public sealed class ProductOptionGroup : Entity, IAuditable
     public string? CreatedBy { get; set; }
     public string? ModifiedBy { get; set; }
 
-    public static ProductOptionGroup Create(Guid productId, string key, string displayName, int sortOrder = 0, bool isRequired = true, Guid? parentOptionId = null)
+    public static ProductOptionGroup Create(Guid productId, string key, string displayName, int sortOrder = 0, bool isRequired = true, Guid? parentOptionId = null, string? displayNameAr = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
-        return new ProductOptionGroup(Guid.NewGuid(), productId, parentOptionId, key.Trim().ToLowerInvariant(), displayName.Trim(), sortOrder, isRequired);
+        return new ProductOptionGroup(Guid.NewGuid(), productId, parentOptionId, key.Trim().ToLowerInvariant(), displayName.Trim(), sortOrder, isRequired, displayNameAr);
     }
 
-    public void Update(string displayName, int sortOrder, bool isRequired, string? descriptionHtml = null)
+    public void Update(string displayName, int sortOrder, bool isRequired, string? descriptionHtml = null, string? displayNameAr = null)
     {
         DisplayName = displayName.Trim();
+        if (displayNameAr is not null)
+        {
+            DisplayNameAr = displayNameAr.Trim();
+        }
+
         SortOrder = sortOrder;
         IsRequired = isRequired;
         DescriptionHtml = descriptionHtml;

@@ -66,14 +66,21 @@ public sealed record ParsedProductRow(
     decimal? Price, string CategorySlug, string? Status, int StockQuantity,
     IReadOnlyList<string> ImagePaths, IReadOnlyList<string> AdditionalCategorySlugs,
     IReadOnlyList<string>? CollectionNames = null,
-    string? AdditionalDescriptionEn = null, string? AdditionalDescriptionAr = null, string? MainImageRef = null);
+    string? AdditionalDescriptionEn = null, string? AdditionalDescriptionAr = null, string? MainImageRef = null,
+    string? ParentSku = null,
+    int? SortOrder = null,
+    CatalogImportOperation Operation = CatalogImportOperation.Auto,
+    bool IsParent = false,
+    IReadOnlyList<string>? ClearFields = null);
 
 public sealed record ParsedOptionGroupRow(
     string ProductImportKey, string Key, string DisplayName, string? ParentKey, int SortOrder, bool IsRequired,
-    int RowNumber = 0);
+    int RowNumber = 0, string? DisplayNameAr = null, bool IsConditional = false);
 
 public sealed record ParsedOptionRow(
-    string ProductImportKey, string GroupKey, string Value, string Label, int SortOrder, int RowNumber = 0);
+    string ProductImportKey, string GroupKey, string Value, string Label, int SortOrder, int RowNumber = 0,
+    string? LabelAr = null);
+
 
 /// <summary>
 /// <see cref="MembershipPlanId"/> is carried through as informational metadata only — membership
@@ -87,7 +94,12 @@ public sealed record ParsedOptionRow(
 public sealed record ParsedVariantRow(
     int RowNumber, string? Sku, string ProductImportKey, decimal? PriceOverride, decimal? ComparePrice,
     string? Status, int LowStockThreshold, Guid? MembershipPlanId, IReadOnlyList<string> SelectedOptionValues,
-    string? Description = null);
+    string? Description = null,
+    CatalogImportOperation Operation = CatalogImportOperation.Auto,
+    bool ReplaceOptions = false,
+    int? SortOrder = null,
+    IReadOnlyList<KeyValuePair<string, string>>? SelectedOptionPairs = null,
+    IReadOnlyList<string>? ClearFields = null);
 
 public sealed record ParsedCodeRow(
     int RowNumber, string VariantSku, string Code, string? SerialNumber, string? Pin,
@@ -135,13 +147,16 @@ public sealed record ParsedCatalogPackage(
 /// </summary>
 public sealed record CatalogImportFieldIssue(string Column, string Value, string IssueType);
 
+public sealed record CatalogImportChange(string Field, string? Before, string? After);
+
 public sealed record CatalogImportRowResult(
     int RowNumber,
     string EntityType,
     string Label,
     CatalogImportRowStatus Status,
     IReadOnlyList<string> Errors,
-    IReadOnlyList<CatalogImportFieldIssue> FieldIssues);
+    IReadOnlyList<CatalogImportFieldIssue> FieldIssues,
+    IReadOnlyList<CatalogImportChange>? Changes = null);
 
 /// <summary>
 /// A value substitution applied across every row of the given entity/column before matching —
@@ -168,7 +183,10 @@ public sealed record CatalogImportValidationReport(
     int DuplicateCount,
     int InvalidCount,
     IReadOnlyList<string> Warnings,
-    IReadOnlyList<CatalogImportRowResult> Rows);
+    IReadOnlyList<CatalogImportRowResult> Rows,
+    int MoveCount = 0,
+    int ReplaceCount = 0,
+    int SkipCount = 0);
 
 // ---------- Execute (Step 4) / Summary (Step 5) ----------
 
@@ -178,7 +196,9 @@ public sealed record CatalogPackageSummary(
     int SkippedCount,
     int FailedCount,
     IReadOnlyList<string> Errors,
-    IReadOnlyList<string>? NewVariantGroups = null);
+    IReadOnlyList<string>? NewVariantGroups = null,
+    int MovedCount = 0,
+    int ReplacedCount = 0);
 
 public sealed record CatalogPackageJobDto(
     Guid Id,
@@ -206,7 +226,7 @@ public static class CatalogDedupeKeys
 {
     public const string Category = "Slug";
     public const string Collection = "Name+ParentName";
-    public const string Product = "CategorySlug+NameEn";
+    public const string Product = "ParentSku (legacy: CategorySlug+NameEn)";
     public const string Variant = "Sku";
     public const string Code = "CodeHash";
 }

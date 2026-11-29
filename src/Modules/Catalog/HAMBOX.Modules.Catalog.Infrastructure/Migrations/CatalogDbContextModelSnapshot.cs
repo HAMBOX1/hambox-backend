@@ -1370,6 +1370,10 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("LabelAr")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("ModifiedBy")
                         .HasColumnType("nvarchar(max)");
 
@@ -1415,6 +1419,10 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
 
                     b.Property<string>("DisplayName")
                         .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("DisplayNameAr")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
@@ -1813,6 +1821,10 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                     b.Property<Guid?>("PendingMergeIntoProductId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ParentSku")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<decimal>("Price")
                         .HasColumnType("decimal(18,2)");
 
@@ -1839,6 +1851,11 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<int>("StockQuantity")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -1858,6 +1875,11 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
 
                     b.HasIndex("PendingMergeIntoProductId")
                         .HasDatabaseName("IX_Products_PendingMergeIntoProductId");
+
+                    b.HasIndex("ParentSku")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Products_ParentSku")
+                        .HasFilter("[ParentSku] IS NOT NULL");
 
                     b.HasIndex("Status")
                         .HasDatabaseName("IX_Products_Status");

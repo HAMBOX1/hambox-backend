@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ClosedXML.Excel;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport.GetImportLookups;
@@ -208,6 +209,61 @@ public sealed class ClientSheetsTests
 
         Assert.Empty(package.Variants[0].SelectedOptionValues);
         Assert.Equal(["20", "EUR", "EU"], package.Variants[1].SelectedOptionValues);
+    }
+
+    [Fact]
+    public async Task Products_ExplicitOperationsReplacementSortAndClearFields_AreParsed()
+    {
+        var file = Workbook("Products", ProductHeaders,
+        [
+            ["PARENT-A", "Game Pass", null, "Draft", "Parent", null, "Duration, Region", null, "Games", null, null, null, "جيم باس", null, null, null, "Update", "Duration:Duration:Required;Region:Region:Optional:Duration", "3", "Description;AdditionalDescription", null],
+            ["GP-1M-US", "Game Pass - 1 Month - US", null, "Draft", "Variant", "PARENT-A", null, null, null, null, null, null, null, null, null, "Duration=1 Month; Region=US", "Replace", null, "7", "CostPrice;SalePrice", "Yes"],
+        ]);
+
+        var package = await ParseAsync(file, CatalogImportEntityType.Products);
+
+        var product = Assert.Single(package.Products);
+        Assert.Equal("PARENT-A", product.ParentSku);
+        Assert.Equal(CatalogImportOperation.Update, product.Operation);
+        Assert.Equal(3, product.SortOrder!.Value);
+        Assert.Equal(["Description", "AdditionalDescription"], product.ClearFields);
+        var region = Assert.Single(package.OptionGroups.Where(g => g.Key == "Region"));
+        Assert.False(region.IsRequired);
+        Assert.Equal("Duration", region.ParentKey);
+
+        var variant = Assert.Single(package.Variants);
+        Assert.Equal(CatalogImportOperation.Replace, variant.Operation);
+        Assert.True(variant.ReplaceOptions);
+        Assert.Equal(7, variant.SortOrder!.Value);
+        Assert.Equal(["CostPrice", "SalePrice"], variant.ClearFields);
+        Assert.Equal("Duration=1 Month; Region=US", string.Join("; ", variant.SelectedOptionPairs!.Select(p => $"{p.Key}={p.Value}")));
+    }
+
+    [Fact]
+    public async Task TenThousandProductRows_ParseAndMatchWithinAReasonableTime()
+    {
+        var rows = new List<object?[]>
+        {
+            new object?[] { "SCALE-PARENT", "Scale Product", null, "Draft", "Parent", null, "Tier", null, "Games" },
+        };
+        for (var i = 1; i < 10_000; i++)
+        {
+            rows.Add([$"SCALE-V-{i}", $"Scale Product - Option {i}", null, "Draft", "Variant", "SCALE-PARENT", null, null, null, $"Tier=T{i}"]);
+        }
+
+        var file = Workbook("Products", ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "VariantOptions"], rows);
+        var db = TestCatalogDbContextFactory.Create();
+        db.Categories.Add(Category.Create("ألعاب", "Games", "games"));
+        await db.SaveChangesAsync();
+
+        var stopwatch = Stopwatch.StartNew();
+        var package = await ParseAsync(file, CatalogImportEntityType.Products);
+        var plan = await CatalogImportMatcher.BuildPlanAsync(package, db, CatalogSkuStrategy.UseImportedSku, CancellationToken.None);
+        stopwatch.Stop();
+
+        Assert.Equal(9_999, package.Variants.Count);
+        Assert.DoesNotContain(plan.Variants, v => v.Status == CatalogImportRowStatus.Invalid);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(60), $"Parsing and matching took {stopwatch.Elapsed}.");
     }
 
     // ---------- Pricing ----------

@@ -58,6 +58,19 @@ public enum CatalogImportRowStatus
     Updated = 1,
     Duplicate = 2,
     Invalid = 3,
+    Move = 4,
+    Replace = 5,
+    Skip = 6,
+}
+
+public enum CatalogImportOperation
+{
+    Auto = 0,
+    Create = 1,
+    Update = 2,
+    Move = 3,
+    Replace = 4,
+    Skip = 5,
 }
 
 /// <summary>

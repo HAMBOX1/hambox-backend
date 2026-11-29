@@ -25,6 +25,7 @@ Back office: **Operations → Dashboard** (queue depth, stuck jobs, worker heart
 | Admin cannot sign in | TOTP / OTP | Use another admin to reset; see `AdminSecondFactor` settings in `appsettings.Production.json` |
 | Site shows "coming soon" | store status / maintenance on | Settings → General (store status) and Maintenance |
 | API unhealthy after deploy | bad migration / config | `docker logs hambox-api`; roll back with `deploy.sh` at the previous commit (see below) |
+| Catalog import preview shows unexpected `Move`/`Replace`/`Skip` | explicit `Operation`, `ParentSKU`, `ClearFields` or `ReplaceOptions` in the uploaded sheet | Stop before Execute; review each row's before/after `Changes`, then correct the file. Rules: [CATALOG_IMPORT_UPDATE_RULES.md](CATALOG_IMPORT_UPDATE_RULES.md) |
 
 External watchdog: `scripts/worker-watchdog.sh` polls `/api/v1/system/worker-health` (header `X-Monitor-Token`,
 value `Monitoring:WatchdogToken`); returns non-zero when the worker is down or jobs are stuck.
@@ -57,6 +58,7 @@ them from the gateway dashboards.
 2. copy `scripts/deploy-apply-<name>.sql` to the server, `docker cp` into `hambox-sqlserver`, run with
    `sqlcmd -b -i` (scripts are idempotent and record the EF migration id).
 3. Deploy: `ssh … /opt/hambox/scripts/deploy.sh`.
+   The catalog import update rules need migration `20261129120000_ProductParentSkuAndSortOrder` applied first.
 
 ## Rolling back code
 

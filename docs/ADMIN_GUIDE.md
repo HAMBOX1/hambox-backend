@@ -72,3 +72,13 @@ log). The WhatsApp number is the footer's WhatsApp link (Settings → Storefront
 seeded in English and Arabic. Editing a published policy creates a **new version**; customers are asked to accept
 the new version at their next checkout. Replace the `[Placeholder …]` paragraphs (governing law, data
 retention, response times) with your confirmed text.
+
+## Catalog imports and exports
+
+Products sheets now carry a stable parent `SKU`/`ParentSKU`, plus `Operation`, `GroupRules`, `SortOrder`,
+`ClearFields` and `ReplaceOptions`. The validation screen shows `Move`, `Replace` and `Skip` rows with before/after
+`Changes`; blank cells preserve existing data, and only `ClearFields`/`ReplaceOptions` clear or replace values.
+Imports never delete omitted items or generate Cartesian variants. Use `Move` to reparent a variant; renaming a
+parent or variant is an update. See [CATALOG_IMPORT_UPDATE_RULES.md](CATALOG_IMPORT_UPDATE_RULES.md) before
+uploading. Templates and import steps need `Catalog.Products.Import`; export needs `Catalog.Products.Export`.
+Admin variant names shown in the back office are computed from the selected option labels in English and Arabic.

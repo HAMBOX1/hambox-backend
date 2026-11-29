@@ -178,6 +178,7 @@ internal sealed class ExportCatalogJobHandler(
             c.ParentId.HasValue ? collectionNameById.GetValueOrDefault(c.ParentId.Value) : null, c.SortOrder)).ToList();
 
         var images = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var productIdToParentKey = products.ToDictionary(p => p.Id, p => p.ParentSku ?? p.Id.ToString());
         var productRows = new List<ParsedProductRow>();
         var index = 0;
         foreach (var product in products)
@@ -207,7 +208,7 @@ internal sealed class ExportCatalogJobHandler(
 
             productRows.Add(new ParsedProductRow(
                 index,
-                product.Id.ToString(),
+                productIdToParentKey[product.Id],
                 product.NameEn,
                 options.IncludeLocalization ? product.NameAr : null,
                 product.DescriptionEn,
@@ -222,7 +223,12 @@ internal sealed class ExportCatalogJobHandler(
                 product.Collections.Select(pc => collectionNameById.GetValueOrDefault(pc.CollectionId, string.Empty))
                     .Where(s => s.Length > 0).ToList(),
                 product.AdditionalDescriptionEn,
-                options.IncludeLocalization ? product.AdditionalDescriptionAr : null));
+                options.IncludeLocalization ? product.AdditionalDescriptionAr : null,
+                null,
+                productIdToParentKey[product.Id],
+                product.SortOrder,
+                CatalogImportOperation.Auto,
+                product.IsParentProduct));
         }
 
         var optionGroupRows = new List<ParsedOptionGroupRow>();
@@ -239,19 +245,18 @@ internal sealed class ExportCatalogJobHandler(
                 .ToListAsync(ct);
             var optionGroupById = optionGroups.ToDictionary(g => g.Id);
             var optionById = optionGroups.SelectMany(g => g.Options).ToDictionary(o => o.Id);
-            var productIdToKey = products.ToDictionary(p => p.Id, p => p.Id.ToString());
-
             foreach (var group in optionGroups)
             {
                 var parentKey = group.ParentOptionId.HasValue && optionById.TryGetValue(group.ParentOptionId.Value, out var parentOption)
                     ? optionGroupById.GetValueOrDefault(parentOption.OptionGroupId)?.Key
                     : null;
                 optionGroupRows.Add(new ParsedOptionGroupRow(
-                    productIdToKey[group.ProductId], group.Key, group.DisplayName, parentKey, group.SortOrder, group.IsRequired));
+                    productIdToParentKey[group.ProductId], group.Key, group.DisplayName, parentKey, group.SortOrder, group.IsRequired,
+                    optionGroupRows.Count + 1, options.IncludeLocalization ? group.DisplayNameAr : null, parentKey is not null));
 
                 foreach (var option in group.Options)
                 {
-                    optionRows.Add(new ParsedOptionRow(productIdToKey[group.ProductId], group.Key, option.Value, option.Label, option.SortOrder));
+                    optionRows.Add(new ParsedOptionRow(productIdToParentKey[group.ProductId], group.Key, option.Value, option.Label, option.SortOrder, optionRows.Count + 1, options.IncludeLocalization ? option.LabelAr : null));
                 }
             }
 
@@ -270,10 +275,19 @@ internal sealed class ExportCatalogJobHandler(
                     .Select(v => v!)
                     .ToList();
 
+                var selectedPairs = variant.SelectedOptions
+                    .Select(so => optionById.GetValueOrDefault(so.OptionId))
+                    .Where(o => o is not null)
+                    .Select(o => new KeyValuePair<string, string>(optionGroupById.GetValueOrDefault(o!.OptionGroupId)?.Key ?? string.Empty, o!.Value))
+                    .Where(p => p.Key.Length > 0)
+                    .Distinct()
+                    .ToList();
+
                 variantRows.Add(new ParsedVariantRow(
-                    vIndex, variant.Sku, productIdToKey.GetValueOrDefault(variant.ProductId, string.Empty),
+                    vIndex, variant.Sku, productIdToParentKey.GetValueOrDefault(variant.ProductId, string.Empty),
                     variant.PriceOverride, variant.ComparePrice, variant.Status.ToString(), variant.LowStockThreshold,
-                    variant.MembershipPlanId, selectedValues, variant.DescriptionHtml));
+                    variant.MembershipPlanId, selectedValues, variant.DescriptionHtml,
+                    CatalogImportOperation.Auto, false, variant.SortOrder, selectedPairs, null));
                 priceRows.Add(new ParsedPriceRow(
                     vIndex, variant.Sku, "USD",
                     // What a variant costs is staff-only data: it travels only with the supplier/cost option, which needs ViewCosts.

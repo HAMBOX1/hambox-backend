@@ -8,12 +8,13 @@ public sealed class ProductOption : Entity, IAuditable
     {
     }
 
-    private ProductOption(Guid id, Guid optionGroupId, string value, string label, int sortOrder, string? descriptionHtml)
+    private ProductOption(Guid id, Guid optionGroupId, string value, string label, int sortOrder, string? descriptionHtml, string? labelAr)
         : base(id)
     {
         OptionGroupId = optionGroupId;
         Value = value;
         Label = label;
+        LabelAr = labelAr;
         SortOrder = sortOrder;
         DescriptionHtml = descriptionHtml;
     }
@@ -21,6 +22,7 @@ public sealed class ProductOption : Entity, IAuditable
     public Guid OptionGroupId { get; private set; }
     public string Value { get; private set; } = string.Empty;
     public string Label { get; private set; } = string.Empty;
+    public string? LabelAr { get; private set; }
     public int SortOrder { get; private set; }
 
     /// <summary>Optional, already-sanitized rich-text instructions for this value (e.g. regional
@@ -37,18 +39,23 @@ public sealed class ProductOption : Entity, IAuditable
     public string? CreatedBy { get; set; }
     public string? ModifiedBy { get; set; }
 
-    public static ProductOption Create(Guid optionGroupId, string value, string label, int sortOrder = 0, string? descriptionHtml = null)
+    public static ProductOption Create(Guid optionGroupId, string value, string label, int sortOrder = 0, string? descriptionHtml = null, string? labelAr = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
-        return new ProductOption(Guid.NewGuid(), optionGroupId, value.Trim().ToLowerInvariant(), label.Trim(), sortOrder, descriptionHtml);
+        return new ProductOption(Guid.NewGuid(), optionGroupId, value.Trim().ToLowerInvariant(), label.Trim(), sortOrder, descriptionHtml, labelAr);
     }
 
     public void SetShowDescriptionInline(bool value) => ShowDescriptionInline = value;
 
-    public void Update(string label, int sortOrder, string? descriptionHtml)
+    public void Update(string label, int sortOrder, string? descriptionHtml, string? labelAr = null)
     {
         Label = label.Trim();
+        if (labelAr is not null)
+        {
+            LabelAr = labelAr.Trim();
+        }
+
         SortOrder = sortOrder;
         DescriptionHtml = descriptionHtml;
     }

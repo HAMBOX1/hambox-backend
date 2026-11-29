@@ -87,6 +87,8 @@ internal sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
         builder.Property(p => p.BadgeColor).HasMaxLength(7);
         builder.Property(p => p.UsageInstructionsHtml);
         builder.Property(p => p.IsParentProduct).HasDefaultValue(false);
+        builder.Property(p => p.ParentSku).HasMaxLength(100);
+        builder.Property(p => p.SortOrder).HasDefaultValue(0);
         builder.Property(p => p.AdditionalDescriptionEn).HasMaxLength(4000);
         builder.Property(p => p.AdditionalDescriptionAr).HasMaxLength(4000);
 
@@ -160,6 +162,11 @@ internal sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
 
         builder.HasIndex(p => p.PendingMergeIntoProductId)
             .HasDatabaseName("IX_Products_PendingMergeIntoProductId");
+
+        builder.HasIndex(p => p.ParentSku)
+            .IsUnique()
+            .HasFilter("[ParentSku] IS NOT NULL")
+            .HasDatabaseName("IX_Products_ParentSku");
 
         // Ignore domain events collection
         builder.Ignore(p => p.DomainEvents);

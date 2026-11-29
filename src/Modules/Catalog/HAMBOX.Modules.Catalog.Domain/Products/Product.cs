@@ -195,6 +195,14 @@ public sealed class Product : AggregateRoot, IAuditable, ISoftDeletable
     /// </summary>
     public bool IsParentProduct { get; private set; }
 
+    public string? ParentSku { get; private set; }
+
+    public int SortOrder { get; private set; }
+
+    public void SetParentSku(string? sku) => ParentSku = string.IsNullOrWhiteSpace(sku) ? null : sku.Trim().ToUpperInvariant();
+
+    public void SetSortOrder(int sortOrder) => SortOrder = sortOrder;
+
     /// <summary>Extra text shown under the description (plan details, restrictions); empty when there is none.</summary>
     public string? AdditionalDescriptionEn { get; private set; }
 

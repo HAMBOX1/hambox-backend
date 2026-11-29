@@ -25,10 +25,11 @@ internal static class StorefrontProductConfigurationBuilder
         var optionGroupDtos = optionGroups.Select(g => new ProductOptionGroupDto(
             g.Id, g.ProductId, g.ParentOptionId, g.Key, g.DisplayName, g.SortOrder, g.IsRequired,
             g.Options.OrderBy(o => o.SortOrder)
-                .Select(o => new ProductOptionDto(o.Id, o.OptionGroupId, o.Value, o.Label, o.SortOrder, o.DescriptionHtml, o.ShowDescriptionInline))
+                .Select(o => new ProductOptionDto(o.Id, o.OptionGroupId, o.Value, o.Label, o.SortOrder, o.DescriptionHtml, o.ShowDescriptionInline, o.LabelAr))
                 .ToList(),
             g.DescriptionHtml,
-            g.ShowDescriptionInline)).ToList();
+            g.ShowDescriptionInline,
+            g.DisplayNameAr)).ToList();
 
         var validCombinationKeys = VariantCombinationHelper.BuildValidCombinationKeys(optionGroups);
 

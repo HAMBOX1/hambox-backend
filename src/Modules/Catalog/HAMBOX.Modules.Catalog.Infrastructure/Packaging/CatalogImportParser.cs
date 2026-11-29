@@ -42,12 +42,21 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
 
         if (entityType == CatalogImportEntityType.Products)
         {
+            var primaryRows = ReadProductRows(workbook);
+            if (ClientSheets.IsProductSheet(primaryRows))
+            {
+                return MergeClientExtras(
+                    ClientProducts(primaryRows),
+                    ReadSheetRows(FindSheet(workbook, "Variant Groups")),
+                    ReadSheetRows(FindSheet(workbook, "Variant Options")));
+            }
+
             // Variants and Inventory Codes are deliberately not read here even if present in an
             // older-style workbook — variants are generated afterward via "Generate Variants",
             // and codes are added per-variant in the catalog admin UI, not bundled with a product import.
             return ToPackage(
                 entityType,
-                ReadProductRows(workbook),
+                primaryRows,
                 ReadSheetRows(FindSheet(workbook, "Variant Groups")),
                 ReadSheetRows(FindSheet(workbook, "Variant Options")),
                 [],
@@ -106,6 +115,25 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
     {
         var (products, groups, options, variants) = ClientSheets.Products(rows);
         return ParsedCatalogPackage.Empty with { Products = products, OptionGroups = groups, Options = options, Variants = variants };
+    }
+
+    private static ParsedCatalogPackage MergeClientExtras(
+        ParsedCatalogPackage package,
+        List<Dictionary<string, string>> groupRows,
+        List<Dictionary<string, string>> optionRows)
+    {
+        var groups = groupRows.Select((r, i) => ToOptionGroupRow(r, i)).ToList();
+        var options = optionRows.Select((r, i) => ToOptionRow(r, i)).ToList();
+        var groupKeys = groups.Select(g => (g.ProductImportKey.ToUpperInvariant(), g.Key.ToUpperInvariant())).ToHashSet();
+        groups.AddRange(package.OptionGroups
+            .Where(g => !groupKeys.Contains((g.ProductImportKey.ToUpperInvariant(), g.Key.ToUpperInvariant())))
+            .Select(g => g with { RowNumber = package.OptionGroups.Count }));
+
+        var optionKeys = options.Select(o => (o.ProductImportKey.ToUpperInvariant(), o.GroupKey.ToUpperInvariant(), o.Value.ToUpperInvariant())).ToHashSet();
+        options.AddRange(package.Options
+            .Where(o => !optionKeys.Contains((o.ProductImportKey.ToUpperInvariant(), o.GroupKey.ToUpperInvariant(), o.Value.ToUpperInvariant()))));
+
+        return package with { OptionGroups = groups, Options = options };
     }
 
     // ---------- tabular readers ----------
@@ -331,10 +359,17 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
     private static ParsedProductRow ToProductRow(Dictionary<string, string> row, int index)
     {
         var nameEn = Get(row, "NameEn");
+        var parentSkuCell = Get(row, "ParentSku");
+        var parentSku = NullIfEmpty(parentSkuCell.Length > 0 ? parentSkuCell : Get(row, "SKU"));
         var importKey = Get(row, "ImportKey");
+        if (string.IsNullOrWhiteSpace(importKey))
+        {
+            importKey = parentSku ?? nameEn;
+        }
+
         return new ParsedProductRow(
             index + 1,
-            string.IsNullOrWhiteSpace(importKey) ? nameEn : importKey,
+            importKey,
             nameEn,
             NullIfEmpty(Get(row, "NameAr")),
             NullIfEmpty(Get(row, "DescriptionEn")),
@@ -345,7 +380,15 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
             ParseInt(Get(row, "StockQuantity"), 100),
             [],
             SplitList(Get(row, "AdditionalCategorySlugs")),
-            SplitList(Get(row, "CollectionNames")));
+            SplitList(Get(row, "CollectionNames")),
+            null,
+            null,
+            null,
+            parentSku,
+            string.IsNullOrWhiteSpace(Get(row, "SortOrder")) ? null : ParseInt(Get(row, "SortOrder"), 0),
+            ParseOperation(Get(row, "Operation")),
+            false,
+            SplitList(Get(row, "ClearFields")));
     }
 
     private static ParsedOptionGroupRow ToOptionGroupRow(Dictionary<string, string> row, int index) => new(
@@ -355,7 +398,9 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         NullIfEmpty(Get(row, "ParentGroupKey")),
         ParseInt(Get(row, "SortOrder"), 0),
         ParseBool(Get(row, "IsRequired"), false),
-        index + 1);
+        index + 1,
+        NullIfEmpty(Get(row, "DisplayNameAr")),
+        Flag(Get(row, "IsConditional")) || NullIfEmpty(Get(row, "ParentGroupKey")) is not null);
 
     private static ParsedOptionRow ToOptionRow(Dictionary<string, string> row, int index) => new(
         Get(row, "ProductImportKey"),
@@ -363,7 +408,8 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         Get(row, "Value"),
         Get(row, "Label"),
         ParseInt(Get(row, "SortOrder"), 0),
-        index + 1);
+        index + 1,
+        NullIfEmpty(Get(row, "LabelAr")));
 
     private static ParsedVariantRow ToVariantRow(Dictionary<string, string> row, int index) => new(
         index + 1,
@@ -374,7 +420,28 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         NullIfEmpty(Get(row, "Status")),
         ParseInt(Get(row, "LowStockThreshold"), 5),
         null,
-        SplitList(Get(row, "SelectedOptionValues")));
+        SplitList(Get(row, "SelectedOptionValues")),
+        null,
+        ParseOperation(Get(row, "Operation")),
+        Flag(Get(row, "ReplaceOptions")),
+        string.IsNullOrWhiteSpace(Get(row, "SortOrder")) ? null : ParseInt(Get(row, "SortOrder"), 0),
+        ParseOptionPairs(Get(row, "SelectedOptionPairs")),
+        SplitList(Get(row, "ClearFields")));
+
+    private static IReadOnlyList<KeyValuePair<string, string>> ParseOptionPairs(string value) =>
+        value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(pair => pair.Split('=', 2, StringSplitOptions.TrimEntries))
+            .Where(p => p.Length == 2 && p[0].Length > 0 && p[1].Length > 0)
+            .Select(p => new KeyValuePair<string, string>(p[0], p[1]))
+            .ToList();
+
+    private static CatalogImportOperation ParseOperation(string value) =>
+        Enum.TryParse<CatalogImportOperation>(value, ignoreCase: true, out var operation) ? operation : CatalogImportOperation.Auto;
+
+    private static bool Flag(string value) =>
+        value.Equals("yes", StringComparison.OrdinalIgnoreCase)
+        || value.Equals("true", StringComparison.OrdinalIgnoreCase)
+        || value.Equals("1", StringComparison.OrdinalIgnoreCase);
 
     private static ParsedCodeRow ToCodeRow(Dictionary<string, string> row, int index) => new(
         index + 1,

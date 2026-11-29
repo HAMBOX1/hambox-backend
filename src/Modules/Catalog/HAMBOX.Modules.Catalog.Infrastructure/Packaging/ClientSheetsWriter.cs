@@ -14,9 +14,8 @@ internal static class ClientSheetsWriter
     public static readonly string[] CategoryHeaders =
         ["NameEN", "DescriptionEN", "Status", "CategoryType", "ParentCategoryKey", "FilterGroups", "ExcludedFilterGroups", "Slug", "NameAR", "DescriptionAR", "CategoryKey", "SortOrder"];
 
-    // "VariantOptions" is ours: it names each variant's option per group, so a re-import never has to guess it from the name.
     public static readonly string[] ProductHeaders =
-        ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "NameAR", "DescriptionAR", "AdditionalDescriptionAR", "VariantOptions"];
+        ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "NameAR", "DescriptionAR", "AdditionalDescriptionAR", "VariantOptions", "Operation", "GroupRules", "SortOrder", "ClearFields", "ReplaceOptions"];
 
     public static readonly string[] PricingHeaders =
         ["Product Name", "Currency", "Cost Price", "Normal Price", "Sale Price", "Elite Price", "Normal Margin %", "Sale Margin %", "Elite Margin %", "Sale Start", "Sale End", "SKU"];
@@ -195,7 +194,8 @@ internal static class ClientSheetsWriter
         var row = 2;
         foreach (var product in package.Products)
         {
-            var parentCode = ParentCode(product.ImportKey, takenCodes);
+            var parentCode = string.IsNullOrWhiteSpace(product.ParentSku) ? ParentCode(product.ImportKey, takenCodes) : product.ParentSku;
+            takenCodes.Add(parentCode);
             var groups = groupsByProduct.GetValueOrDefault(product.ImportKey) ?? [];
 
             sheet.Cell(row, 1).Value = parentCode;
@@ -203,6 +203,7 @@ internal static class ClientSheetsWriter
             sheet.Cell(row, 3).Value = product.DescriptionEn ?? string.Empty;
             sheet.Cell(row, 4).Value = product.Status ?? string.Empty;
             sheet.Cell(row, 5).Value = "Parent";
+            sheet.Cell(row, 6).Value = parentCode;
             sheet.Cell(row, 7).Value = string.Join(", ", groups.Select(g => g.Key));
             sheet.Cell(row, 8).Value = product.AdditionalDescriptionEn ?? string.Empty;
             sheet.Cell(row, 9).Value = Path(product.CategorySlug);
@@ -212,14 +213,26 @@ internal static class ClientSheetsWriter
             sheet.Cell(row, 13).Value = product.NameAr ?? string.Empty;
             sheet.Cell(row, 14).Value = product.DescriptionAr ?? string.Empty;
             sheet.Cell(row, 15).Value = product.AdditionalDescriptionAr ?? string.Empty;
+            sheet.Cell(row, 17).Value = product.Operation == CatalogImportOperation.Auto ? string.Empty : product.Operation.ToString();
+            var groupRules = string.Join("; ", groups.Select(g =>
+            {
+                var required = g.IsRequired ? "Required" : "Optional";
+                var parent = g.ParentKey is null ? string.Empty : $":{g.ParentKey}";
+                return $"{g.Key}:{g.DisplayName}:{required}{parent}";
+            }));
+            sheet.Cell(row, 18).Value = groupRules;
+            sheet.Cell(row, 19).Value = product.SortOrder?.ToString() ?? string.Empty;
             row++;
 
             foreach (var variant in variantsByProduct.GetValueOrDefault(product.ImportKey) ?? [])
             {
-                var picked = variant.SelectedOptionValues
-                    .Select(value => (Value: value, Group: groupOfValue.GetValueOrDefault((product.ImportKey.ToUpperInvariant(), value.ToUpperInvariant()), string.Empty)))
+                var picked = (variant.SelectedOptionPairs is { Count: > 0 } ? variant.SelectedOptionPairs.Select(p => (p.Key, p.Value)) : variant.SelectedOptionValues
+                        .Select(value => (Key: groupOfValue.GetValueOrDefault((product.ImportKey.ToUpperInvariant(), value.ToUpperInvariant()), string.Empty), Value: value)))
+                    .Where(p => p.Value.Length > 0)
+                    .Distinct()
                     .ToList();
-                var name = picked.Count == 0 ? product.NameEn : $"{product.NameEn} - {string.Join(" - ", picked.Select(p => p.Value))}";
+                var nameValues = picked.Select(p => p.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var name = nameValues.Count == 0 ? product.NameEn : $"{product.NameEn} - {string.Join(" - ", nameValues)}";
                 if (variant.Sku is not null)
                 {
                     variantNames[variant.Sku] = name;
@@ -231,7 +244,10 @@ internal static class ClientSheetsWriter
                 sheet.Cell(row, 5).Value = "Variant";
                 sheet.Cell(row, 6).Value = parentCode;
                 sheet.Cell(row, 8).Value = variant.Description ?? string.Empty;
-                sheet.Cell(row, 16).Value = string.Join("; ", picked.Where(p => p.Group.Length > 0).Select(p => $"{p.Group}={p.Value}"));
+                sheet.Cell(row, 16).Value = string.Join("; ", picked.Where(p => p.Key.Length > 0).Select(p => $"{p.Key}={p.Value}"));
+                sheet.Cell(row, 17).Value = variant.Operation == CatalogImportOperation.Auto ? string.Empty : variant.Operation.ToString();
+                sheet.Cell(row, 19).Value = variant.SortOrder?.ToString() ?? string.Empty;
+                sheet.Cell(row, 21).Value = variant.ReplaceOptions ? "Yes" : string.Empty;
                 row++;
             }
         }
@@ -398,6 +414,11 @@ internal static class ClientSheetsWriter
         ("InternalCategories", "No", "Internal (admin-only) category names, separated by ';'. Missing ones are created."),
         ("MainImageRef", "No", "Reference to the main image. Images are not imported from a sheet: add them on the product page."),
         ("VariantOptions", "No", "Variant: the option in each group, e.g. Duration=1 Month; Region=US. When blank the options are read from NameEN (Parent - 1 Month - US), which needs exactly one value per group."),
+        ("Operation", "No", "Auto, Create, Update, Move, Replace or Skip. Blank/Auto follows the wizard's duplicate strategy; the others apply that named action only."),
+        ("GroupRules", "No", "Parent: Duration:Duration:Required;Region:Region:Optional:Duration. Marks a group optional/conditional and names its parent group."),
+        ("SortOrder", "No", "Display position of a parent or variant. Blank keeps the current value."),
+        ("ClearFields", "No", "Semicolon-separated fields to clear explicitly (e.g. Description;AdditionalDescription). Blank cells otherwise preserve existing data."),
+        ("ReplaceOptions", "Variants", "Yes/No. Yes replaces the variant's option set with VariantOptions, removing obsolete assignments; an empty VariantOptions clears them."),
     ];
 
     private static readonly (string, string, string)[] PricingNotes =

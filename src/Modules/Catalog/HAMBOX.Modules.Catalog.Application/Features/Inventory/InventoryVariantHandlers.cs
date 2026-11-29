@@ -81,6 +81,9 @@ internal sealed class GetProductVariantsQueryHandler : IRequestHandler<GetProduc
             .Where(g => g.ProductId == request.ProductId)
             .ToListAsync(cancellationToken);
         var validKeys = VariantCombinationHelper.BuildValidCombinationKeys(groups);
+        var optionMeta = groups
+            .SelectMany(g => g.Options.Select(o => new { o.Id, GroupSortOrder = g.SortOrder, o.Label, o.LabelAr, o.SortOrder }))
+            .ToDictionary(o => o.Id);
         var firstSkuByKey = new Dictionary<string, string>();
         var duplicateOfSku = new Dictionary<Guid, string>();
         foreach (var variant in variants)
@@ -105,6 +108,16 @@ internal sealed class GetProductVariantsQueryHandler : IRequestHandler<GetProduc
         var dtos = variants.Select(v =>
         {
             var optionIdList = v.SelectedOptions.Select(o => o.OptionId).ToList();
+            var selected = optionIdList
+                .Where(optionMeta.ContainsKey)
+                .Select(id => optionMeta[id])
+                .OrderBy(o => o.GroupSortOrder)
+                .ThenBy(o => o.SortOrder)
+                .ToList();
+            var nameEnValues = selected.Select(o => o.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var nameArValues = selected.Select(o => o.LabelAr).Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var nameEn = nameEnValues.Count > 0 ? string.Join(" - ", nameEnValues) : v.Sku;
+            var nameAr = nameArValues.Count == selected.Count && nameArValues.Count > 0 ? string.Join(" - ", nameArValues) : null;
             var isComplete = VariantCompleteness.IsComplete(optionIdList, groups, validKeys);
             var missing = isComplete ? null : VariantCombinationHelper.FindMissingGroups(optionIdList, groups).Select(g => g.DisplayName).ToList();
             stock.TryGetValue(v.Id, out var s);
@@ -116,7 +129,8 @@ internal sealed class GetProductVariantsQueryHandler : IRequestHandler<GetProduc
                 s?.IsLowStock ?? false, s?.IsOutOfStock ?? true,
                 v.SelectedOptions.Select(o => o.OptionId).ToList(), v.FulfillmentMode.ToString(),
                 canViewCosts ? v.CostPrice : null, v.MemberPrice, v.DescriptionHtml, v.ShowDescriptionInline,
-                isComplete, missing, duplicateOfSku.GetValueOrDefault(v.Id), v.SalePrice, v.SaleStartsOn, v.SaleEndsOn);
+                isComplete, missing, duplicateOfSku.GetValueOrDefault(v.Id), v.SalePrice, v.SaleStartsOn, v.SaleEndsOn,
+                nameEn, nameAr);
         }).ToList();
 
         return Result.Success<IReadOnlyList<ProductVariantDto>>(dtos);
@@ -284,9 +298,10 @@ internal sealed class GetProductOptionGroupsQueryHandler : IRequestHandler<GetPr
 
         var dtos = groups.Select(g => new ProductOptionGroupDto(
             g.Id, g.ProductId, g.ParentOptionId, g.Key, g.DisplayName, g.SortOrder, g.IsRequired,
-            g.Options.OrderBy(o => o.SortOrder).Select(o => new ProductOptionDto(o.Id, o.OptionGroupId, o.Value, o.Label, o.SortOrder, o.DescriptionHtml, o.ShowDescriptionInline)).ToList(),
+            g.Options.OrderBy(o => o.SortOrder).Select(o => new ProductOptionDto(o.Id, o.OptionGroupId, o.Value, o.Label, o.SortOrder, o.DescriptionHtml, o.ShowDescriptionInline, o.LabelAr)).ToList(),
             g.DescriptionHtml,
-            g.ShowDescriptionInline
+            g.ShowDescriptionInline,
+            g.DisplayNameAr
         )).ToList();
 
         return Result.Success<IReadOnlyList<ProductOptionGroupDto>>(dtos);

@@ -1,5 +1,6 @@
 using System.Globalization;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
+using HAMBOX.Modules.Catalog.Domain.Enums;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.Packaging;
 
@@ -122,6 +123,7 @@ internal static class ClientSheets
             var sku = Get(r, "SKU");
             var key = sku.Length > 0 ? sku : name;
             var groupNames = List(Get(r, "VariantGroups"));
+            var rules = GroupRules(Get(r, "GroupRules"));
             parentInfo[key] = (name, groupNames);
             products.Add(new ParsedProductRow(
                 i + 1, key, name,
@@ -132,10 +134,18 @@ internal static class ClientSheets
                 List(Get(r, "AdditionalCategories")), List(Get(r, "InternalCategories")),
                 CatalogImportParser.NullIfEmpty(Get(r, "AdditionalDescriptionEN")),
                 CatalogImportParser.NullIfEmpty(Get(r, "AdditionalDescriptionAR")),
-                CatalogImportParser.NullIfEmpty(Get(r, "MainImageRef"))));
+                CatalogImportParser.NullIfEmpty(Get(r, "MainImageRef")),
+                CatalogImportParser.NullIfEmpty(sku),
+                OptionalInt(Get(r, "SortOrder")),
+                ParseOperation(Get(r, "Operation")),
+                true,
+                List(Get(r, "ClearFields"))));
             for (var g = 0; g < groupNames.Count; g++)
             {
-                groups.Add(new ParsedOptionGroupRow(key, groupNames[g], groupNames[g], null, g, true, groups.Count + 1));
+                var rule = rules.GetValueOrDefault(groupNames[g]);
+                groups.Add(new ParsedOptionGroupRow(
+                    key, groupNames[g], rule?.DisplayName ?? groupNames[g], rule?.ParentKey, g,
+                    rule?.IsRequired ?? true, groups.Count + 1, null, rule?.ParentKey is not null));
             }
         }
 
@@ -167,11 +177,49 @@ internal static class ClientSheets
                 CatalogImportParser.NullIfEmpty(Get(r, "Status")),
                 5, null,
                 chosen.Select(c => c.Value).ToList(),
-                CatalogImportParser.NullIfEmpty(Get(r, "AdditionalDescriptionEN"))));
+                CatalogImportParser.NullIfEmpty(Get(r, "AdditionalDescriptionEN")),
+                ParseOperation(Get(r, "Operation")),
+                Flag(Get(r, "ReplaceOptions")),
+                OptionalInt(Get(r, "SortOrder")),
+                chosen.Select(c => new KeyValuePair<string, string>(c.Group, c.Value)).ToList(),
+                List(Get(r, "ClearFields"))));
         }
 
         return (products, groups, options, variants);
     }
+
+    private sealed record GroupRule(string DisplayName, bool IsRequired, string? ParentKey);
+
+    private static Dictionary<string, GroupRule> GroupRules(string value)
+    {
+        var result = new Dictionary<string, GroupRule>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var pieces = part.Split(':', 4, StringSplitOptions.TrimEntries);
+            if (pieces.Length < 2)
+            {
+                continue;
+            }
+
+            var required = pieces.Length < 3 || !pieces[2].Equals("Optional", StringComparison.OrdinalIgnoreCase);
+            var parent = pieces.Length > 3 && pieces[3].Length > 0 ? pieces[3] : null;
+            result.TryAdd(pieces[0], new GroupRule(pieces[1], required, parent));
+        }
+
+        return result;
+    }
+
+    private static CatalogImportOperation ParseOperation(string value) =>
+        Enum.TryParse<CatalogImportOperation>(value, ignoreCase: true, out var operation) ? operation : CatalogImportOperation.Auto;
+
+    private static bool Flag(string value) =>
+        value.Equals("yes", StringComparison.OrdinalIgnoreCase)
+        || value.Equals("true", StringComparison.OrdinalIgnoreCase)
+        || value.Equals("1", StringComparison.OrdinalIgnoreCase)
+        || value.Equals("replace", StringComparison.OrdinalIgnoreCase);
+
+    private static int? OptionalInt(string value) =>
+        int.TryParse(value, out var parsed) ? parsed : null;
 
     /// <summary>
     /// The option a variant row picks in each of its parent's groups. The optional <c>VariantOptions</c> column
@@ -183,10 +231,12 @@ internal static class ClientSheets
         var explicitOptions = Get(row, "VariantOptions");
         if (explicitOptions.Length > 0)
         {
+            var seen = new HashSet<(string Group, string Value)>();
             return explicitOptions.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(pair => pair.Split('=', 2, StringSplitOptions.TrimEntries))
                 .Where(p => p.Length == 2 && p[0].Length > 0 && p[1].Length > 0)
-                .Select(p => (p[0], p[1]))
+                .Select(p => (Group: p[0], Value: p[1]))
+                .Where(p => seen.Add((p.Group.ToUpperInvariant(), p.Value.ToUpperInvariant())))
                 .ToList();
         }
 

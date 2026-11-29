@@ -53,6 +53,17 @@ the public support-contact click.
 - `Admin → Operations → Activity log` is the single searchable log over the order, referral, membership, promotion
   and operations audit trails (CSV export; per-order export on the order page).
 
+## Catalog import and export
+
+`CatalogImportParser` reads the client sheets into `ParsedCatalogPackage`; `CatalogImportMatcher` builds one shared
+plan for validation and execution, matching parents by stable `ParentSku` before the legacy category + name key.
+Plan rows carry `Changes`, and validation reports separate `Move`, `Replace` and `Skip` counts. Executor applies
+explicit operations independently of the global duplicate strategy: variants are moved with `MoveToProduct`,
+options are replaced only when requested, named fields are cleared explicitly, and no Cartesian variants or
+auto-deletions are generated. Export writes the stable parent code, ordered option groups/pairs, Arabic labels and
+deduplicated variant names. Admin API `ProductVariantDto.NameEn/NameAr` are computed from the variant's selected
+option labels. See [CATALOG_IMPORT_UPDATE_RULES.md](CATALOG_IMPORT_UPDATE_RULES.md).
+
 ## Storefront SEO and analytics
 
 `SeoService` (Angular) sets title/description/Open Graph/canonical/robots and JSON-LD (Organization, WebSite,

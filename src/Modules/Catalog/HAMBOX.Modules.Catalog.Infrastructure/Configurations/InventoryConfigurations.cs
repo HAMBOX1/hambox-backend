@@ -27,6 +27,7 @@ internal sealed class ProductOptionGroupConfiguration : IEntityTypeConfiguration
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Key).IsRequired().HasMaxLength(100);
         builder.Property(x => x.DisplayName).IsRequired().HasMaxLength(200);
+        builder.Property(x => x.DisplayNameAr).HasMaxLength(200);
         builder.Property(x => x.DescriptionHtml).HasColumnType("nvarchar(max)");
         builder.HasIndex(x => new { x.ProductId, x.Key }).IsUnique().HasFilter("[ParentOptionId] IS NULL");
         builder.HasIndex(x => new { x.ParentOptionId, x.Key }).IsUnique().HasFilter("[ParentOptionId] IS NOT NULL");
@@ -44,6 +45,7 @@ internal sealed class ProductOptionConfiguration : IEntityTypeConfiguration<Prod
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Value).IsRequired().HasMaxLength(100);
         builder.Property(x => x.Label).IsRequired().HasMaxLength(200);
+        builder.Property(x => x.LabelAr).HasMaxLength(200);
         builder.Property(x => x.DescriptionHtml).HasColumnType("nvarchar(max)");
         builder.HasIndex(x => new { x.OptionGroupId, x.Value }).IsUnique();
     }
