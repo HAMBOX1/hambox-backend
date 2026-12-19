@@ -15,4 +15,7 @@ public interface ICheckoutConfigurationProvider
 
     /// <summary>Whether OxaPay checkout has its required settings populated. A second, independent crypto gateway alongside Cryptomus.</summary>
     bool IsOxaPayCheckoutEnabled { get; }
+
+    /// <summary>Enabled DOT OTP wallets (gateway <c>dototp</c>); empty unless the gateway is enabled, has credentials and a valid wallet config.</summary>
+    IReadOnlyList<HAMBOX.Modules.Commerce.Application.Contracts.DotOtpWalletOptionDto> DotOtpWallets { get; }
 }
