@@ -76,6 +76,7 @@ public static class CommerceInfrastructureExtensions
         services.Configure<DotFawrySettings>(configuration.GetSection(DotFawrySettings.SectionName));
         services.AddSingleton<IValidateOptions<DotFawrySettings>, DotFawrySettingsValidator>();
         services.AddScoped<IDotFawryChargeAmountResolver, DotFawryChargeAmountResolver>();
+        services.Configure<DotOtpSettings>(configuration.GetSection(DotOtpSettings.SectionName));
 
         services.Configure<CryptomusSettings>(configuration.GetSection(CryptomusSettings.SectionName));
         services.AddSingleton<IValidateOptions<CryptomusSettings>, CryptomusSettingsValidator>();
@@ -123,6 +124,14 @@ public static class CommerceInfrastructureExtensions
             })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IPaymentGateway>(sp => (IPaymentGateway)sp.GetRequiredService<IDotFawryPaymentGateway>());
+        services.AddHttpClient<IDotOtpPaymentGateway, DotOtpPaymentGateway>((sp, client) =>
+            {
+                var dotOtpSettings = sp.GetRequiredService<IOptions<DotOtpSettings>>().Value;
+                client.Timeout = TimeSpan.FromSeconds(dotOtpSettings.RequestTimeoutSeconds > 0 ? dotOtpSettings.RequestTimeoutSeconds : 15);
+                client.MaxResponseContentBufferSize = 1024 * 1024;
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddScoped<IPaymentGateway>(sp => (IPaymentGateway)sp.GetRequiredService<IDotOtpPaymentGateway>());
 
         services.AddValidatorsFromAssembly(typeof(AddCartItemCommandValidator).Assembly, includeInternalTypes: true);
 
@@ -149,6 +158,7 @@ public static class CommerceInfrastructureExtensions
         services.AddScoped<IBackgroundJobHandler, PriceDropAlertJobHandler>();
         services.AddScoped<IBackgroundJobHandler, ReconcileDotPaymentsJobHandler>();
         services.AddScoped<IBackgroundJobHandler, ReconcileDotFawryPaymentsJobHandler>();
+        services.AddScoped<IBackgroundJobHandler, ExpireDotOtpPaymentsJobHandler>();
         services.AddScoped<IBackgroundJobHandler, ReconcileCryptomusPaymentsJobHandler>();
         services.AddScoped<IBackgroundJobHandler, ReconcileOxaPayPaymentsJobHandler>();
         services.AddScoped<IBackgroundJobHandler, RecomputeSupplierDerivedPricingJobHandler>();

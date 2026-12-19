@@ -11,7 +11,8 @@ public sealed record CheckoutConfigurationDto(
     bool DotCheckoutEnabled,
     bool DotFawryCheckoutEnabled,
     bool CryptomusCheckoutEnabled,
-    bool OxaPayCheckoutEnabled);
+    bool OxaPayCheckoutEnabled,
+    IReadOnlyList<HAMBOX.Modules.Commerce.Application.Contracts.DotOtpWalletOptionDto> DotOtpWallets);
 
 internal sealed class GetCheckoutConfigurationQueryHandler(ICheckoutConfigurationProvider configuration)
     : IRequestHandler<GetCheckoutConfigurationQuery, Result<CheckoutConfigurationDto>>
@@ -25,5 +26,6 @@ internal sealed class GetCheckoutConfigurationQueryHandler(ICheckoutConfiguratio
                 configuration.IsDotCheckoutEnabled,
                 configuration.IsDotFawryCheckoutEnabled,
                 configuration.IsCryptomusCheckoutEnabled,
-                configuration.IsOxaPayCheckoutEnabled)));
+                configuration.IsOxaPayCheckoutEnabled,
+                configuration.DotOtpWallets)));
 }

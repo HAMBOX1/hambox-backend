@@ -62,7 +62,17 @@ public sealed record AdminOrderDetailDto(
     string? RefundSettlement = null,
     string? RefundGatewayReference = null,
     DateTimeOffset? RefundSettledOnUtc = null,
-    string? FulfillmentStage = null);
+    string? FulfillmentStage = null,
+    AdminOrderWalletReviewDto? WalletPaymentReview = null);
+
+/// <summary>A wallet payment whose outcome HAMBOX never learned: an admin asks DOT, then settles it.</summary>
+public sealed record AdminOrderWalletReviewDto(
+    decimal Amount,
+    string Currency,
+    string? MaskedMsisdn,
+    string? OtpId,
+    string PartnerTransactionId,
+    DateTimeOffset? OtpExpiredOnUtc);
 
 /// <summary>
 /// One automated-supplier routing decision for one order item, admin-visible only — see

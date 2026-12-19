@@ -25,7 +25,8 @@ internal sealed class PaymentGatewayConfigurationProvider(
     IOptions<CryptomusSettings> cryptomusOptions,
     IOptions<DotSettings> dotOptions,
     IOptions<DotFawrySettings> dotFawryOptions,
-    IOptions<OxaPaySettings> oxapayOptions) : IPaymentGatewayConfigurationProvider
+    IOptions<OxaPaySettings> oxapayOptions,
+    IOptions<DotOtpSettings> dotOtpOptions) : IPaymentGatewayConfigurationProvider
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
 
@@ -79,6 +80,24 @@ internal sealed class PaymentGatewayConfigurationProvider(
             Username = Coalesce(row?.ApiKey, defaults.Username),
             Password = Coalesce(row?.ApiSecret, defaults.Password),
             RequestTimeoutSeconds = defaults.RequestTimeoutSeconds,
+        };
+    }
+
+    public async Task<DotOtpSettings> GetDotOtpSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        var row = await GetRowAsync("dototp", cancellationToken);
+        var defaults = dotOtpOptions.Value;
+
+        return new DotOtpSettings
+        {
+            BaseUrl = Coalesce(row?.BaseUrl, defaults.BaseUrl),
+            PartnerId = Coalesce(row?.AccountId, defaults.PartnerId),
+            ServiceId = Coalesce(row?.SecondaryId, defaults.ServiceId),
+            Username = Coalesce(row?.ApiKey, defaults.Username),
+            Password = Coalesce(row?.ApiSecret, defaults.Password),
+            IsTestMode = row?.IsTestMode ?? defaults.IsTestMode,
+            RequestTimeoutSeconds = defaults.RequestTimeoutSeconds,
+            AdditionalConfigJson = row?.AdditionalConfigJson ?? defaults.AdditionalConfigJson,
         };
     }
 

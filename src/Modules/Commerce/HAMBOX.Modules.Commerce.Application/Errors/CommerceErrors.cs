@@ -432,6 +432,78 @@ public static class CommerceErrors
         "OxaPay.ProviderUnavailable",
         "The payment provider is temporarily unavailable. Please try again shortly.");
 
+    public static readonly Error DotOtpProviderUnavailable = new(
+        "DotOtp.ProviderUnavailable",
+        "The wallet payment service is temporarily unavailable. Please try again shortly.");
+
+    public static readonly Error DotOtpGatewayMisconfigured = new(
+        "DotOtp.GatewayMisconfigured",
+        "This payment method is not yet available.");
+
+    public static readonly Error DotOtpWalletUnavailable = new(
+        "DotOtp.WalletUnavailable",
+        "This wallet is not available right now. Please choose another payment method.");
+
+    public static readonly Error DotOtpWalletNotAvailableInCountry = new(
+        "DotOtp.WalletNotAvailableInCountry",
+        "This wallet is not available for the selected billing country.");
+
+    public static readonly Error DotOtpInvalidMsisdn = new(
+        "DotOtp.InvalidMsisdn",
+        "Enter a valid mobile number registered with this wallet.");
+
+    public static Error DotOtpBelowMinimumAmount(decimal minimum, string currency) => new(
+        "DotOtp.BelowMinimumAmount",
+        $"The minimum amount for this wallet is {minimum.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} {currency}.");
+
+    public static readonly Error DotOtpInsufficientBalance = new(
+        "DotOtp.InsufficientBalance",
+        "Your wallet balance is not enough for this payment.");
+
+    public static readonly Error DotOtpTooManyAttempts = new(
+        "DotOtp.TooManyAttempts",
+        "Too many attempts. Please try again later.");
+
+    public static readonly Error DotOtpBlacklisted = new(
+        "DotOtp.Blacklisted",
+        "This mobile number cannot be used for wallet payments.");
+
+    public static readonly Error DotOtpInvalidPin = new(
+        "DotOtp.InvalidPin",
+        "The code you entered is incorrect. Please try again.");
+
+    public static readonly Error DotOtpOtpExpired = new(
+        "DotOtp.OtpExpired",
+        "The code has expired. Request a new code.");
+
+    public static readonly Error DotOtpResendTooSoon = new(
+        "DotOtp.ResendTooSoon",
+        "Please wait until the current code expires before requesting a new one.");
+
+    public static readonly Error DotOtpOperatorError = new(
+        "DotOtp.OperatorError",
+        "The wallet could not process this payment. Please try again or choose another payment method.");
+
+    public static readonly Error DotOtpNothingToReview = new(
+        "DotOtp.NothingToReview",
+        "This order has no wallet payment waiting for review.");
+
+    public static readonly Error DotOtpStillProcessing = new(
+        "DotOtp.StillProcessing",
+        "The wallet may still be answering. Wait two minutes, refresh the order and try again.");
+
+    public static readonly Error DotOtpReviewReferenceRequired = new(
+        "DotOtp.ReviewReferenceRequired",
+        "Enter the DOT transaction reference (up to 128 characters).");
+
+    public static readonly Error DotOtpReviewReferenceUsed = new(
+        "DotOtp.ReviewReferenceUsed",
+        "This DOT reference already belongs to another order.");
+
+    public static readonly Error DotOtpPaymentAttemptNotFound = new(
+        "DotOtp.PaymentAttemptNotFound",
+        "The payment attempt was not found.");
+
     public static readonly Error DotFawryGatewayMisconfigured = new(
         "DotFawry.GatewayMisconfigured",
         "This payment method is not yet available.");

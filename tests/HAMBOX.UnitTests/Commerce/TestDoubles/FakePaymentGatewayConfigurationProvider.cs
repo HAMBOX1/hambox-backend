@@ -11,6 +11,11 @@ internal sealed class FakePaymentGatewayConfigurationProvider : IPaymentGatewayC
 {
     public decimal? FeePercent { get; set; }
 
+    public DotOtpSettings DotOtp { get; set; } = new();
+
+    public Task<DotOtpSettings> GetDotOtpSettingsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(DotOtp);
+
     public Task<CryptomusSettings> GetCryptomusSettingsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(new CryptomusSettings());
 
@@ -23,8 +28,10 @@ internal sealed class FakePaymentGatewayConfigurationProvider : IPaymentGatewayC
     public Task<OxaPaySettings> GetOxaPaySettingsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(new OxaPaySettings());
 
+    public HashSet<string> DisabledGateways { get; } = [];
+
     public Task<bool> IsEnabledAsync(string gatewayKey, CancellationToken cancellationToken = default) =>
-        Task.FromResult(true);
+        Task.FromResult(!DisabledGateways.Contains(gatewayKey));
 
     public Task<decimal?> GetFeePercentAsync(string gatewayKey, CancellationToken cancellationToken = default) =>
         Task.FromResult(FeePercent);

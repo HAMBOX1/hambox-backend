@@ -57,6 +57,7 @@ public static class CommerceApplicationExtensions
         services.AddScoped<PromotionRedemptionService>();
         services.AddScoped<DotPaymentVerificationService>();
         services.AddScoped<DotFawryPaymentVerificationService>();
+        services.AddScoped<HAMBOX.Modules.Commerce.Application.Services.DotOtp.DotOtpPaymentService>();
         services.AddScoped<CryptomusPaymentVerificationService>();
         services.AddScoped<OxaPayPaymentVerificationService>();
         services.AddScoped<ISupplierFulfillmentDeliverySink, CommerceOrderLicenseKeyDeliverySink>();

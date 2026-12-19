@@ -11,6 +11,7 @@ using HAMBOX.Modules.Commerce.Application.Features.Orders.Admin.GetPaymentWebhoo
 using HAMBOX.Modules.Commerce.Application.Features.Orders.Admin.ManualDelivery;
 using HAMBOX.Modules.Commerce.Application.Features.Orders.Admin.OrderHold;
 using HAMBOX.Modules.Commerce.Application.Features.Orders.Admin.SettleOrderRefund;
+using HAMBOX.Modules.Commerce.Application.Features.Orders.Admin.ResolveWalletPaymentReview;
 using HAMBOX.Modules.Commerce.Application.Features.Orders.Admin.RetryAdminOrderFulfillment;
 using HAMBOX.Modules.Commerce.Application.Features.Orders.Admin.RevealAdminOrderLicenseKey;
 using HAMBOX.Modules.Commerce.Application.Features.Orders.Admin.UpdateAdminOrderStatus;
@@ -191,6 +192,14 @@ internal static class OrderManagementEndpoints
         .WithName("ContactOrderCustomer")
         .RequirePermission(PermissionConstants.Orders.Edit);
 
+        group.MapPost("{id:guid}/wallet-payment/resolve", async Task<IResult> (
+            Guid id,
+            [FromBody] ResolveWalletPaymentReviewRequest request,
+            ISender sender) =>
+            MapResult(await sender.Send(new ResolveWalletPaymentReviewCommand(id, request.Charged, request.Reference))))
+        .WithName("ResolveWalletPaymentReview")
+        .RequirePermission(PermissionConstants.Orders.Edit);
+
         group.MapPost("{id:guid}/hold", async Task<IResult> (
             Guid id,
             [FromBody] HoldAdminOrderRequest request,
@@ -244,6 +253,8 @@ internal static class OrderManagementEndpoints
 internal sealed record RevealAdminLicenseKeyRequest(string? Reason);
 
 internal sealed record HoldAdminOrderRequest(string? Reason);
+
+internal sealed record ResolveWalletPaymentReviewRequest(bool Charged, string? Reference);
 
 internal sealed record ReleaseAdminOrderHoldRequest(string? Note);
 

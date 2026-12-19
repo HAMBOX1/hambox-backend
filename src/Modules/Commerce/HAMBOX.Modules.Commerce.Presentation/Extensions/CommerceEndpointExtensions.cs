@@ -25,6 +25,7 @@ public static class CommerceEndpointExtensions
         app.MapCartEndpoints(apiVersionSet);
         app.MapDotPaymentEndpoints(apiVersionSet);
         app.MapDotFawryPaymentEndpoints(apiVersionSet);
+        app.MapDotOtpPaymentEndpoints(apiVersionSet);
         app.MapCryptomusPaymentEndpoints(apiVersionSet);
         app.MapOxaPayPaymentEndpoints(apiVersionSet);
         app.MapPaymentGatewayAdminEndpoints(apiVersionSet);

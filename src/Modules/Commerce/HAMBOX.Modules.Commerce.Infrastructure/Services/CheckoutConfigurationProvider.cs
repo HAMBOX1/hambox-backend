@@ -1,5 +1,8 @@
 using HAMBOX.Modules.Commerce.Application.Abstractions;
+using HAMBOX.Modules.Commerce.Application.Contracts;
+using HAMBOX.Modules.Commerce.Application.Options;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace HAMBOX.Modules.Commerce.Infrastructure.Services;
 
@@ -7,7 +10,8 @@ internal sealed class CheckoutConfigurationProvider(
     IHostEnvironment environment,
     IPaymentGatewayConfigurationProvider gatewaySettings,
     IDotPricePointResolver dotPricePointResolver,
-    IDotFawryChargeAmountResolver dotFawryChargeAmountResolver) : ICheckoutConfigurationProvider
+    IDotFawryChargeAmountResolver dotFawryChargeAmountResolver,
+    ILogger<CheckoutConfigurationProvider> logger) : ICheckoutConfigurationProvider
 {
     public bool IsDevelopmentCheckoutEnabled => environment.IsDevelopment();
 
@@ -79,10 +83,40 @@ internal sealed class CheckoutConfigurationProvider(
             && !string.IsNullOrWhiteSpace(settings.PublicWebhookUrl);
     });
 
+    // DOT OTP wallets are data (the dototp row's AdditionalConfigJson): an invalid config hides only
+    // these wallets and is logged, never breaking checkout for the other gateways.
+    public IReadOnlyList<DotOtpWalletOptionDto> DotOtpWallets => CheckAsync<IReadOnlyList<DotOtpWalletOptionDto>>(async () =>
+    {
+        if (!await gatewaySettings.IsEnabledAsync("dototp"))
+        {
+            return [];
+        }
+
+        var settings = await gatewaySettings.GetDotOtpSettingsAsync();
+        if (!settings.HasCredentials)
+        {
+            return [];
+        }
+
+        var config = DotOtpConfigParser.Parse(settings.AdditionalConfigJson);
+        if (config.IsFailure)
+        {
+            logger.LogError("DOT OTP wallets hidden: invalid wallet configuration ({Error}).", config.Error.Description);
+            return [];
+        }
+
+        return config.Value.Wallets
+            .Where(w => w.Enabled && (w.ServiceId ?? settings.ServiceId) is { Length: > 0 })
+            .Select(w => new DotOtpWalletOptionDto(w.Key, w.NameEn, w.NameAr, w.Country, w.Currency, w.CurrencyPerUsd, w.MinAmount, w.MsisdnPrefix))
+            .ToList();
+    });
+
     // ICheckoutConfigurationProvider's members are synchronous properties (read by
     // GetCheckoutConfigurationQueryHandler and elsewhere as plain bools) but resolving admin-managed
     // settings now requires an (in-memory-cached, sub-millisecond in the common case) async DB read.
     // Blocking here is the least invasive way to keep that synchronous contract rather than changing
     // every caller across the module for what is, after the first cache fill, a cache hit.
     private static bool CheckAsync(Func<Task<bool>> check) => check().GetAwaiter().GetResult();
+
+    private static T CheckAsync<T>(Func<Task<T>> check) => check().GetAwaiter().GetResult();
 }
