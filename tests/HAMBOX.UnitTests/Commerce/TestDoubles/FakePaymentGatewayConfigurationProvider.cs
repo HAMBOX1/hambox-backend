@@ -11,6 +11,11 @@ internal sealed class FakePaymentGatewayConfigurationProvider : IPaymentGatewayC
 {
     public decimal? FeePercent { get; set; }
 
+    public DotOtpSettings DotOtp { get; set; } = new();
+
+    public Task<DotOtpSettings> GetDotOtpSettingsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(DotOtp);
+
     public Task<CryptomusSettings> GetCryptomusSettingsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(new CryptomusSettings());
 

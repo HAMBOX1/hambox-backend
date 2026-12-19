@@ -432,6 +432,14 @@ public static class CommerceErrors
         "OxaPay.ProviderUnavailable",
         "The payment provider is temporarily unavailable. Please try again shortly.");
 
+    public static readonly Error DotOtpProviderUnavailable = new(
+        "DotOtp.ProviderUnavailable",
+        "The wallet payment service is temporarily unavailable. Please try again shortly.");
+
+    public static readonly Error DotOtpGatewayMisconfigured = new(
+        "DotOtp.GatewayMisconfigured",
+        "This payment method is not yet available.");
+
     public static readonly Error DotFawryGatewayMisconfigured = new(
         "DotFawry.GatewayMisconfigured",
         "This payment method is not yet available.");
