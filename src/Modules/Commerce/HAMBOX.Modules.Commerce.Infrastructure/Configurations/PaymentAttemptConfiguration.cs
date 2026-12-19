@@ -15,9 +15,11 @@ internal sealed class PaymentAttemptConfiguration : IEntityTypeConfiguration<Pay
         builder.Property(p => p.Provider).HasMaxLength(32).IsRequired();
         builder.Property(p => p.PartnerTxId).HasMaxLength(128).IsRequired();
         builder.Property(p => p.ProviderTransactionId).HasMaxLength(128);
-        builder.Property(p => p.ExpectedAmount).HasColumnType("decimal(18,2)").IsRequired();
+        builder.Property(p => p.ExpectedAmount).HasColumnType("decimal(18,3)").IsRequired();
         builder.Property(p => p.ExpectedCurrency).HasMaxLength(8).IsRequired();
-        builder.Property(p => p.VerifiedAmount).HasColumnType("decimal(18,2)");
+        builder.Property(p => p.VerifiedAmount).HasColumnType("decimal(18,3)");
+        builder.Property(p => p.OtpExpiresOnUtc);
+        builder.Property(p => p.OtpSendCount).HasDefaultValue(0);
         builder.Property(p => p.VerifiedCurrency).HasMaxLength(8);
         builder.Property(p => p.OperatorId).HasMaxLength(32).IsRequired();
         builder.Property(p => p.ServiceId).HasMaxLength(32).IsRequired();

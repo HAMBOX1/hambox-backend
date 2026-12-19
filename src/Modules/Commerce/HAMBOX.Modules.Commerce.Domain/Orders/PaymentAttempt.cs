@@ -93,6 +93,12 @@ public sealed class PaymentAttempt : Entity
 
     public DateTimeOffset ExpiresOnUtc { get; private set; }
 
+    /// <summary>DOT OTP only: when the PIN most recently sent to the customer stops being valid.</summary>
+    public DateTimeOffset? OtpExpiresOnUtc { get; private set; }
+
+    /// <summary>DOT OTP only: how many PINs have been sent for this attempt (capped by the application).</summary>
+    public int OtpSendCount { get; private set; }
+
     public DateTimeOffset? CompletedOnUtc { get; private set; }
 
     /// <summary>
@@ -169,6 +175,63 @@ public sealed class PaymentAttempt : Entity
         {
             MaskedMsisdn = maskedMsisdn,
         };
+    }
+
+    /// <summary>
+    /// Creates a Pending attempt for DOT's OTP API (send PIN / check PIN — gateway <c>dototp</c>). The
+    /// <c>otpId</c> from each send is kept in <see cref="ProviderReferenceCode"/> via <see cref="RecordOtpSent"/>.
+    /// </summary>
+    public static PaymentAttempt CreatePendingDotOtp(
+        Guid orderId,
+        string partnerTxId,
+        string operatorId,
+        string serviceId,
+        decimal expectedAmount,
+        string expectedCurrency,
+        string maskedMsisdn,
+        DateTimeOffset expiresOnUtc,
+        string? pendingPromotionsJson)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(partnerTxId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operatorId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedCurrency);
+        ArgumentException.ThrowIfNullOrWhiteSpace(maskedMsisdn);
+
+        return new PaymentAttempt(
+            Guid.NewGuid(),
+            orderId,
+            "DotOtp",
+            partnerTxId,
+            operatorId,
+            serviceId,
+            expectedAmount,
+            expectedCurrency,
+            expiresOnUtc,
+            pendingPromotionsJson)
+        {
+            MaskedMsisdn = maskedMsisdn,
+        };
+    }
+
+    /// <summary>
+    /// Records a successful DOT OTP send. Each send uses a fresh <paramref name="partnerTxId"/> (DOT
+    /// requires one per send), so the latest replaces the previous one; earlier ones live in the
+    /// payment audit trail.
+    /// </summary>
+    public void RecordOtpSent(string partnerTxId, string otpId, DateTimeOffset otpExpiresOnUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(partnerTxId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(otpId);
+        if (Status != PaymentAttemptStatus.Pending)
+        {
+            throw new InvalidOperationException($"Cannot record an OTP send for payment attempt {Id} in status {Status}.");
+        }
+
+        PartnerTxId = partnerTxId;
+        ProviderReferenceCode = otpId;
+        OtpExpiresOnUtc = otpExpiresOnUtc;
+        OtpSendCount++;
     }
 
     /// <summary>

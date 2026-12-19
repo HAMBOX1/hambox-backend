@@ -2746,7 +2746,7 @@ namespace HAMBOX.Modules.Commerce.Infrastructure.Migrations
                         .HasColumnType("datetimeoffset");
 
                     b.Property<decimal>("ExpectedAmount")
-                        .HasColumnType("decimal(18,2)");
+                        .HasColumnType("decimal(18,3)");
 
                     b.Property<string>("ExpectedCurrency")
                         .IsRequired()
@@ -2778,6 +2778,14 @@ namespace HAMBOX.Modules.Commerce.Infrastructure.Migrations
 
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("OtpExpiresOnUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("OtpSendCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("PartnerTxId")
                         .IsRequired()
@@ -2815,7 +2823,7 @@ namespace HAMBOX.Modules.Commerce.Infrastructure.Migrations
                         .HasColumnType("int");
 
                     b.Property<decimal?>("VerifiedAmount")
-                        .HasColumnType("decimal(18,2)");
+                        .HasColumnType("decimal(18,3)");
 
                     b.Property<string>("VerifiedCurrency")
                         .HasMaxLength(8)
