@@ -17,7 +17,7 @@ public static class DotOtpMsisdn
             return false;
         }
 
-        var value = new string(input.Where(c => !char.IsWhiteSpace(c) && c is not '-' and not '(' and not ')' and not '.').ToArray());
+        var value = new string(input.Where(c => !char.IsWhiteSpace(c) && c is not '-' and not '(' and not ')' and not '.').Select(ToAsciiDigit).ToArray());
         var international = false;
         if (value.StartsWith('+'))
         {
@@ -63,4 +63,7 @@ public static class DotOtpMsisdn
         msisdn = value;
         return true;
     }
+
+    /// <summary>Arabic keyboards type ٠-٩ (or ۰-۹); DOT only understands 0-9.</summary>
+    private static char ToAsciiDigit(char c) => char.IsDigit(c) ? (char)('0' + (int)char.GetNumericValue(c)) : c;
 }

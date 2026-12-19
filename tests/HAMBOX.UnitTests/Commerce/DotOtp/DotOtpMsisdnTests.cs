@@ -11,6 +11,8 @@ public sealed class DotOtpMsisdnTests
     [InlineData("791234567")]
     [InlineData("962791234567")]
     [InlineData("(079) 123-4567")]
+    [InlineData("٠٧٩١٢٣٤٥٦٧")]
+    [InlineData("+٩٦٢ ۷۹ ١٢٣ ٤٥٦٧")]
     public void TryNormalize_JordanFormats(string input)
     {
         Assert.True(DotOtpMsisdn.TryNormalize(input, "962", out var msisdn));
