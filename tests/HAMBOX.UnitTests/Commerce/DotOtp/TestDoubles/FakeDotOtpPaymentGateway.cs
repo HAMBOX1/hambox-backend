@@ -21,6 +21,9 @@ internal sealed class FakeDotOtpPaymentGateway : IDotOtpPaymentGateway
 
     public bool FailCheck { get; set; }
 
+    /// <summary>Runs while DOT is processing the check, e.g. to simulate the customer's connection dropping.</summary>
+    public Action? DuringCheck { get; set; }
+
     public Task<Result<DotOtpSendResult>> SendPinAsync(DotOtpSendRequest request, CancellationToken cancellationToken = default)
     {
         SendCalls.Add(request);
@@ -36,6 +39,8 @@ internal sealed class FakeDotOtpPaymentGateway : IDotOtpPaymentGateway
     public Task<Result<DotOtpCheckResult>> CheckPinAsync(string otpId, string pin, CancellationToken cancellationToken = default)
     {
         CheckCalls.Add((otpId, pin));
+        DuringCheck?.Invoke();
+        cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult(FailCheck
             ? Result.Failure<DotOtpCheckResult>(CommerceErrors.DotOtpProviderUnavailable)
             : Result.Success(CheckResult));

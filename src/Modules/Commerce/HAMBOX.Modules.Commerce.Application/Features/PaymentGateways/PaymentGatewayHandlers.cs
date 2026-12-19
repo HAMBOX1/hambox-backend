@@ -2,6 +2,8 @@ using HAMBOX.Application.Abstractions;
 using HAMBOX.Modules.Commerce.Application.Abstractions;
 using HAMBOX.Modules.Commerce.Application.Contracts;
 using HAMBOX.Modules.Commerce.Application.Errors;
+using HAMBOX.Modules.Commerce.Application.Options;
+using HAMBOX.Modules.Commerce.Application.Services.DotOtp;
 using HAMBOX.Modules.Commerce.Domain.PaymentGateways;
 using HAMBOX.SharedKernel.Results;
 using MediatR;
@@ -67,6 +69,16 @@ internal sealed class UpdatePaymentGatewayGeneralCommandHandler(
         }
 
         var r = request.Request;
+        if (gateway.GatewayKey == DotOtpLimits.GatewayKey)
+        {
+            // Wallets live in this JSON: an invalid one would silently hide every wallet at checkout.
+            var config = DotOtpConfigParser.Parse(r.AdditionalConfigJson);
+            if (config.IsFailure)
+            {
+                return Result.Failure(config.Error);
+            }
+        }
+
         gateway.UpdateGeneral(r.DisplayName, r.IsTestMode, r.FeePercent, r.BaseUrl, r.AccountId, r.WebhookUrl, r.FrontendResultUrl, r.AdditionalConfigJson, CurrentUserId(currentUser));
         await dbContext.SaveChangesAsync(cancellationToken);
         settingsProvider.InvalidateCache(request.GatewayKey);

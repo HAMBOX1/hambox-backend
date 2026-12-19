@@ -44,6 +44,19 @@ public sealed class DotOtpPaymentServiceTests
     }
 
     [Fact]
+    public async Task Confirm_CustomerDisconnectsDuringCheck_ChargeIsStillRecorded()
+    {
+        var (h, id) = await StartAsync();
+        using var request = new CancellationTokenSource();
+        h.Gateway.DuringCheck = request.Cancel;
+
+        await h.PaymentService.ConfirmPinAsync(id, User, "12345", request.Token);
+
+        Assert.Equal(PaymentAttemptStatus.Succeeded, (await h.CommerceDb.PaymentAttempts.SingleAsync()).Status);
+        Assert.Equal(PaymentStatus.Paid, (await h.CommerceDb.Orders.SingleAsync()).PaymentStatus);
+    }
+
+    [Fact]
     public async Task Confirm_WrongPin_KeepsPendingAndReturnsInvalidPin()
     {
         var (h, id) = await StartAsync();

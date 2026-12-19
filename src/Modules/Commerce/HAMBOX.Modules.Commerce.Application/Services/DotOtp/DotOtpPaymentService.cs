@@ -71,6 +71,10 @@ public sealed class DotOtpPaymentService(
             return Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.DotOtpOtpExpired);
         }
 
+        // From here on the wallet may be charged: the customer closing the tab must not abort the call or
+        // lose its outcome, so the request's cancellation is deliberately ignored (the gateway has its own timeout).
+        cancellationToken = CancellationToken.None;
+
         attempt.BeginVerification();
         try
         {
