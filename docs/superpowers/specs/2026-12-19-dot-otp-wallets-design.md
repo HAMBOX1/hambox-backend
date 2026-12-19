@@ -106,7 +106,10 @@ Credential slots, same mapping as the other DOT gateways: `BaseUrl` (default `ht
      completed, inventory, promotions, stars, referral, email, cart cleared). Store `dotTransId`.
    - `1001` wrong PIN → back to Pending, return `InvalidPin` (customer retries).
    - `1002` timed out → back to Pending, return `OtpExpired` (customer can resend).
-   - `1003/1004/1005/1008/1009` → Failed with mapped message.
+   - `1003/1004/1005/1008` → Failed with mapped message; the 5th wrong PIN also closes the payment.
+   - Anything else, `1009` included → Verifying (it does not say whether the wallet was debited); staff are
+     alerted and settle it from the order page after asking DOT.
+   - A charge is saved before any side effect; if a later step fails the order is held for manual review.
    - **Network error / timeout / 5xx with no body** → attempt stays `Verifying`; customer sees
      "We're confirming your payment — don't pay again; support will contact you"; admin sees it in the
      payments list as needing review. Never auto-failed, never auto-completed.
