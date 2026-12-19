@@ -58,6 +58,12 @@ internal sealed class InitiateDotOtpCheckoutCommandHandler(
             return Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.AuthenticationRequired);
         }
 
+        // Checked here too, not only in the checkout configuration: an open checkout page must not outlive the switch.
+        if (!await gatewaySettings.IsEnabledAsync(DotOtpLimits.GatewayKey, cancellationToken))
+        {
+            return Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.DotOtpWalletUnavailable);
+        }
+
         var settings = await gatewaySettings.GetDotOtpSettingsAsync(cancellationToken);
         var configResult = DotOtpConfigParser.Parse(settings.AdditionalConfigJson);
         if (!settings.HasCredentials || configResult.IsFailure)
@@ -96,6 +102,15 @@ internal sealed class InitiateDotOtpCheckoutCommandHandler(
             || await phoneBlocklist.IsPhoneBlockedAsync(request.PhoneNumber, cancellationToken))
         {
             return Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.PhoneNumberNotAllowed);
+        }
+
+        var hourAgo = clock.GetUtcNow().AddHours(-1);
+        var recentPayments = await commerceDbContext.Orders.CountAsync(
+            o => o.UserId == currentUserService.UserId && o.PaymentMethod == DotOtpLimits.OrderPaymentMethod && o.CreatedOnUtc >= hourAgo,
+            cancellationToken);
+        if (recentPayments >= DotOtpLimits.MaxPaymentsPerHour)
+        {
+            return Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.DotOtpTooManyAttempts);
         }
 
         var cart = await commerceDbContext.ShoppingCarts

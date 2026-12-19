@@ -81,6 +81,11 @@ public static partial class DotOtpConfigParser
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in raw.Wallets ?? [])
         {
+            if (w is null)
+            {
+                return Result.Failure<DotOtpConfig>(new Error("DotOtp.Config.InvalidWallet", "The wallet list contains an empty entry."));
+            }
+
             var key = w.Key?.Trim() ?? string.Empty;
             var problem =
                 key.Length == 0 ? "key is required"

@@ -4,6 +4,7 @@ using HAMBOX.Modules.Commerce.Application.Abstractions;
 using HAMBOX.Modules.Commerce.Application.Contracts.Orders;
 using HAMBOX.Modules.Commerce.Application.Errors;
 using HAMBOX.Modules.Commerce.Application.Services;
+using HAMBOX.Modules.Commerce.Application.Services.DotOtp;
 using HAMBOX.Modules.Commerce.Domain.Account;
 using HAMBOX.Modules.Commerce.Domain.Enums;
 using HAMBOX.Modules.Commerce.Domain.Orders;
@@ -74,6 +75,13 @@ internal sealed class GetAdminOrderByIdQueryHandler
             .Where(c => c.OrderId == order.Id)
             .OrderByDescending(c => c.OccurredOnUtc)
             .ToListAsync(cancellationToken);
+
+        var walletReview = await _commerceDbContext.PaymentAttempts
+            .AsNoTracking()
+            .Where(p => p.OrderId == order.Id && p.Provider == DotOtpLimits.Provider && p.Status == PaymentAttemptStatus.Verifying)
+            .Select(p => new AdminOrderWalletReviewDto(
+                p.ExpectedAmount, p.ExpectedCurrency, p.MaskedMsisdn, p.ProviderReferenceCode, p.PartnerTxId, p.OtpExpiresOnUtc))
+            .FirstOrDefaultAsync(cancellationToken);
 
         var customerOrders = await _commerceDbContext.Orders
             .AsNoTracking()
@@ -240,6 +248,7 @@ internal sealed class GetAdminOrderByIdQueryHandler
             order.RefundSettlement == RefundSettlementStatus.None ? null : order.RefundSettlement.ToString(),
             order.RefundGatewayReference,
             order.RefundSettledOnUtc,
-            fulfillmentStage));
+            fulfillmentStage,
+            walletReview));
     }
 }

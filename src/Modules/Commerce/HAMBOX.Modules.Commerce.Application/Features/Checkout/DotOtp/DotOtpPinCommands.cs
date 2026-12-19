@@ -10,7 +10,9 @@ namespace HAMBOX.Modules.Commerce.Application.Features.Checkout.DotOtp;
 
 public sealed record ConfirmDotOtpPinCommand(Guid PaymentAttemptId, string Pin) : IRequest<Result<DotOtpPaymentStatusDto>>;
 
-public sealed record ResendDotOtpPinCommand(Guid PaymentAttemptId, string PhoneNumber) : IRequest<Result<DotOtpPaymentStatusDto>>;
+public sealed record ResendDotOtpPinCommand(Guid PaymentAttemptId, string PhoneNumber, string? Language = null) : IRequest<Result<DotOtpPaymentStatusDto>>;
+
+public sealed record CancelDotOtpPaymentCommand(Guid PaymentAttemptId) : IRequest<Result<DotOtpPaymentStatusDto>>;
 
 public sealed record GetDotOtpPaymentStatusQuery(Guid PaymentAttemptId) : IRequest<Result<DotOtpPaymentStatusDto>>;
 
@@ -46,7 +48,16 @@ internal sealed class ResendDotOtpPinCommandHandler(ICurrentUserService currentU
 {
     public Task<Result<DotOtpPaymentStatusDto>> Handle(ResendDotOtpPinCommand request, CancellationToken cancellationToken) =>
         currentUser.UserId is { } userId
-            ? service.ResendPinAsync(request.PaymentAttemptId, userId, request.PhoneNumber, cancellationToken)
+            ? service.ResendPinAsync(request.PaymentAttemptId, userId, request.PhoneNumber, cancellationToken, request.Language)
+            : Task.FromResult(Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.AuthenticationRequired));
+}
+
+internal sealed class CancelDotOtpPaymentCommandHandler(ICurrentUserService currentUser, DotOtpPaymentService service)
+    : IRequestHandler<CancelDotOtpPaymentCommand, Result<DotOtpPaymentStatusDto>>
+{
+    public Task<Result<DotOtpPaymentStatusDto>> Handle(CancelDotOtpPaymentCommand request, CancellationToken cancellationToken) =>
+        currentUser.UserId is { } userId
+            ? service.CancelAsync(request.PaymentAttemptId, userId, cancellationToken)
             : Task.FromResult(Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.AuthenticationRequired));
 }
 

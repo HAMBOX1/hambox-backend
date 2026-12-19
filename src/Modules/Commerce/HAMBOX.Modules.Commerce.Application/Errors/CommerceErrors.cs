@@ -484,6 +484,22 @@ public static class CommerceErrors
         "DotOtp.OperatorError",
         "The wallet could not process this payment. Please try again or choose another payment method.");
 
+    public static readonly Error DotOtpNothingToReview = new(
+        "DotOtp.NothingToReview",
+        "This order has no wallet payment waiting for review.");
+
+    public static readonly Error DotOtpStillProcessing = new(
+        "DotOtp.StillProcessing",
+        "The wallet may still be answering. Wait two minutes, refresh the order and try again.");
+
+    public static readonly Error DotOtpReviewReferenceRequired = new(
+        "DotOtp.ReviewReferenceRequired",
+        "Enter the DOT transaction reference (up to 128 characters).");
+
+    public static readonly Error DotOtpReviewReferenceUsed = new(
+        "DotOtp.ReviewReferenceUsed",
+        "This DOT reference already belongs to another order.");
+
     public static readonly Error DotOtpPaymentAttemptNotFound = new(
         "DotOtp.PaymentAttemptNotFound",
         "The payment attempt was not found.");

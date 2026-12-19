@@ -21,8 +21,11 @@ namespace HAMBOX.Modules.Commerce.Application.Services.DotOtp;
 /// <c>DotOtp</c> attempt is resolved. DOT's OTP API has no webhook and no status lookup, so:
 /// <list type="bullet">
 /// <item>payment is confirmed ONLY on check resultCode "0";</item>
-/// <item>a check call that fails at the transport level leaves the attempt in <c>Verifying</c> for admin
-/// review — the customer may or may not have been charged, so it is never auto-failed or auto-completed.</item>
+/// <item>a check whose outcome is unclear (transport failure, or a code DOT does not document as a refusal)
+/// leaves the attempt in <c>Verifying</c> — the customer may or may not have been charged, so it is never
+/// auto-failed or auto-completed; an admin settles it via <see cref="ResolveReviewAsync"/>.</item>
+/// <item>once DOT says "charged", that fact is saved on its own before any side effect, so nothing that
+/// fails afterwards can lose it.</item>
 /// </list>
 /// The success side effects copy <c>DotFawryPaymentVerificationService</c>'s so the Egyptian gateways stay untouched.
 /// </summary>
@@ -40,7 +43,12 @@ public sealed class DotOtpPaymentService(
     TimeProvider? timeProvider = null,
     OrderStockHoldService? stockHold = null)
 {
+    private const string PinRejectedEvent = "CheckPinRejected";
+
     private static readonly HashSet<string> RetryableCheckCodes = ["1001", "1002"];
+
+    /// <summary>Documented refusals. 1009 ("internal") is deliberately absent: it does not say whether the wallet was debited.</summary>
+    private static readonly HashSet<string> RefusedCheckCodes = ["1003", "1004", "1005", "1008"];
 
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
@@ -66,6 +74,11 @@ public sealed class DotOtpPaymentService(
             return Result.Success(DotOtpStatus.ToDto(attempt, config)); // idempotent: already resolved or being resolved
         }
 
+        if (await CannotBePaidAnymoreAsync(attempt, cancellationToken))
+        {
+            return await CloseUnpaidAsync(attempt, userId, config, cancellationToken);
+        }
+
         if (attempt.OtpExpiresOnUtc is null || attempt.OtpExpiresOnUtc <= clock.GetUtcNow())
         {
             return Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.DotOtpOtpExpired);
@@ -87,51 +100,125 @@ public sealed class DotOtpPaymentService(
             return Result.Success(DotOtpStatus.ToDto(current!, config));
         }
 
-        var order = await commerceDbContext.Orders.Include(o => o.Items).FirstAsync(o => o.Id == attempt.OrderId, cancellationToken);
         var check = await gateway.CheckPinAsync(attempt.ProviderReferenceCode!, pin.Trim(), cancellationToken);
 
-        if (check.IsFailure)
+        // Loaded after the call: an admin may have changed the order while DOT was answering.
+        var order = await commerceDbContext.Orders.Include(o => o.Items).FirstAsync(o => o.Id == attempt.OrderId, cancellationToken);
+
+        if (check.IsSuccess && check.Value.IsCharged)
         {
+            var providerTransactionId = check.Value.DotTransId ?? attempt.PartnerTxId;
+            if (await CompleteChargeAsync(attempt, order, providerTransactionId, "CheckPinSucceeded", check.Value.ResultDesc, cancellationToken))
+            {
+                return Result.Success(DotOtpStatus.ToDto(attempt, config));
+            }
+
+            var unsaved = await FindOwnedAsync(attemptId, userId, tracking: false, cancellationToken);
+            return Result.Success(DotOtpStatus.ToDto(unsaved!, config));
+        }
+
+        var code = check.IsSuccess ? check.Value.ResultCode : null;
+        if (code is null || !(RetryableCheckCodes.Contains(code) || RefusedCheckCodes.Contains(code)))
+        {
+            var problem = check.IsSuccess ? $"{code} {check.Value.ResultDesc}" : check.Error.Description;
             logger.LogError(
                 "DOT OTP check outcome UNKNOWN for payment attempt {PaymentAttemptId} (order {OrderId}): {Error}. Left in Verifying for admin review.",
-                attempt.Id, order.Id, check.Error.Description);
-            DotOtpAudit.Record(commerceDbContext, order.Id, "CheckPinUnknown", "Verifying", attempt, check.Error.Description);
+                attempt.Id, order.Id, problem);
+            DotOtpAudit.Record(commerceDbContext, order.Id, "CheckPinUnknown", "Verifying", attempt, problem);
             await commerceDbContext.SaveChangesAsync(cancellationToken);
             return Result.Success(DotOtpStatus.ToDto(attempt, config));
         }
 
-        var outcome = check.Value;
-        if (outcome.IsCharged)
+        if (RetryableCheckCodes.Contains(code))
         {
-            await FinalizeSuccessAsync(attempt, order, outcome, cancellationToken);
-            return Result.Success(DotOtpStatus.ToDto(attempt, config));
+            var rejectedBefore = await commerceDbContext.OrderPaymentCallbacks
+                .CountAsync(c => c.OrderId == order.Id && c.EventType == PinRejectedEvent, cancellationToken);
+            if (rejectedBefore + 1 < DotOtpLimits.MaxWrongPins)
+            {
+                attempt.ReleaseForRetry();
+                DotOtpAudit.Record(commerceDbContext, order.Id, PinRejectedEvent, "Pending", attempt, $"{code} {check.Value.ResultDesc}");
+                await commerceDbContext.SaveChangesAsync(cancellationToken);
+                return Result.Failure<DotOtpPaymentStatusDto>(DotOtpResultCodes.ToCheckError(code));
+            }
+
+            code = "1003"; // too many wrong PINs on our side: same outcome as DOT's own limit
         }
 
-        if (RetryableCheckCodes.Contains(outcome.ResultCode))
+        await FailAsync(attempt, order, code, check.Value.ResultDesc, "CheckPinFailed", cancellationToken);
+        return Result.Failure<DotOtpPaymentStatusDto>(DotOtpResultCodes.ToCheckError(code));
+    }
+
+    /// <summary>The customer goes back to change number or method: closes a still-unpaid payment so its order stops holding stock, Stars and limits.</summary>
+    public async Task<Result<DotOtpPaymentStatusDto>> CancelAsync(Guid attemptId, string userId, CancellationToken cancellationToken)
+    {
+        var attempt = await FindOwnedAsync(attemptId, userId, tracking: true, cancellationToken);
+        if (attempt is null)
         {
-            attempt.ReleaseForRetry();
-            DotOtpAudit.Record(commerceDbContext, order.Id, "CheckPinRejected", "Pending", attempt, $"{outcome.ResultCode} {outcome.ResultDesc}");
-            await commerceDbContext.SaveChangesAsync(cancellationToken);
-            return Result.Failure<DotOtpPaymentStatusDto>(DotOtpResultCodes.ToCheckError(outcome.ResultCode));
+            return Result.Failure<DotOtpPaymentStatusDto>(CommerceErrors.DotOtpPaymentAttemptNotFound);
         }
 
-        attempt.MarkFailed(outcome.ResultCode, outcome.ResultDesc);
-        order.MarkFailed();
-        if (stockHold is not null)
+        var config = await LoadConfigAsync(cancellationToken);
+        return attempt.Status == PaymentAttemptStatus.Pending
+            ? await CloseUnpaidAsync(attempt, userId, config, cancellationToken)
+            : Result.Success(DotOtpStatus.ToDto(attempt, config));
+    }
+
+    /// <summary>
+    /// Settles a payment stuck in <c>Verifying</c> after an admin asked DOT what happened. "Charged" needs DOT's
+    /// reference and completes the order exactly like a normal confirmation.
+    /// </summary>
+    public async Task<Result> ResolveReviewAsync(
+        Guid orderId, bool charged, string? reference, string actorId, string actorName, CancellationToken cancellationToken)
+    {
+        var attempt = await commerceDbContext.PaymentAttempts.FirstOrDefaultAsync(
+            p => p.OrderId == orderId && p.Provider == DotOtpLimits.Provider && p.Status == PaymentAttemptStatus.Verifying, cancellationToken);
+        if (attempt is null)
         {
-            await stockHold.ReleaseAsync(order.Id, "Payment failed", cancellationToken);
+            return Result.Failure(CommerceErrors.DotOtpNothingToReview);
         }
 
-        DotOtpAudit.Record(commerceDbContext, order.Id, "CheckPinFailed", "Failed", attempt, outcome.ResultDesc);
-        await commerceDbContext.SaveChangesAsync(cancellationToken);
-        return Result.Failure<DotOtpPaymentStatusDto>(DotOtpResultCodes.ToCheckError(outcome.ResultCode));
+        if (attempt.OtpExpiresOnUtc + DotOtpLimits.ReviewAfter > clock.GetUtcNow())
+        {
+            return Result.Failure(CommerceErrors.DotOtpStillProcessing);
+        }
+
+        reference = reference?.Trim();
+        if (charged && (string.IsNullOrEmpty(reference) || reference.Length > 128))
+        {
+            return Result.Failure(CommerceErrors.DotOtpReviewReferenceRequired);
+        }
+
+        if (charged && await commerceDbContext.PaymentAttempts.AnyAsync(
+                p => p.Provider == DotOtpLimits.Provider && p.ProviderTransactionId == reference && p.Id != attempt.Id, cancellationToken))
+        {
+            return Result.Failure(CommerceErrors.DotOtpReviewReferenceUsed);
+        }
+
+        var order = await commerceDbContext.Orders.Include(o => o.Items).FirstAsync(o => o.Id == orderId, cancellationToken);
+        commerceDbContext.OrderAuditEntries.Add(OrderAuditEntry.Create(
+            orderId,
+            charged ? "WalletPaymentConfirmed" : "WalletPaymentNotCharged",
+            charged ? $"Wallet payment confirmed with DOT (reference {reference})." : "DOT confirmed the wallet was not charged.",
+            actorId,
+            actorName));
+        order.RecordAdminEdit(actorId, actorName);
+
+        if (!charged)
+        {
+            await FailAsync(attempt, order, "NOT_CHARGED", "Confirmed not charged by an admin.", "ReviewNotCharged", cancellationToken);
+            return Result.Success();
+        }
+
+        return await CompleteChargeAsync(attempt, order, reference!, "ReviewCharged", $"Confirmed by {actorName}", CancellationToken.None)
+            ? Result.Success()
+            : Result.Failure(CommerceErrors.DotOtpStillProcessing);
     }
 
     /// <param name="phoneNumber">
     /// The full number is not stored (only its masked form), so the page supplies it again; it must
     /// match the attempt's masked number, so a resend can never redirect the PIN to another phone.
     /// </param>
-    public async Task<Result<DotOtpPaymentStatusDto>> ResendPinAsync(Guid attemptId, string userId, string phoneNumber, CancellationToken cancellationToken)
+    public async Task<Result<DotOtpPaymentStatusDto>> ResendPinAsync(Guid attemptId, string userId, string phoneNumber, CancellationToken cancellationToken, string? language = null)
     {
         var attempt = await FindOwnedAsync(attemptId, userId, tracking: true, cancellationToken);
         if (attempt is null)
@@ -143,6 +230,11 @@ public sealed class DotOtpPaymentService(
         if (attempt.Status != PaymentAttemptStatus.Pending)
         {
             return Result.Success(DotOtpStatus.ToDto(attempt, config));
+        }
+
+        if (await CannotBePaidAnymoreAsync(attempt, cancellationToken))
+        {
+            return await CloseUnpaidAsync(attempt, userId, config, cancellationToken);
         }
 
         if (attempt.OtpSendCount >= DotOtpLimits.MaxSends)
@@ -170,7 +262,7 @@ public sealed class DotOtpPaymentService(
 
         var order = await commerceDbContext.Orders.FirstAsync(o => o.Id == attempt.OrderId, cancellationToken);
         var sent = await DotOtpPinSender.SendAsync(
-            commerceDbContext, gateway, attempt, order, wallet, config, msisdn, language: null, now, stockHold, logger, cancellationToken);
+            commerceDbContext, gateway, attempt, order, wallet, config, msisdn, language, now, stockHold, logger, cancellationToken);
 
         return sent.IsSuccess
             ? Result.Success(DotOtpStatus.ToDto(attempt, config))
@@ -197,16 +289,106 @@ public sealed class DotOtpPaymentService(
         return parsed.IsSuccess ? parsed.Value : null;
     }
 
-    private async Task FinalizeSuccessAsync(PaymentAttempt attempt, Order order, DotOtpCheckResult outcome, CancellationToken cancellationToken)
-    {
-        await transactionService.ExecuteAsync(async ct =>
-        {
-            var providerTransactionId = outcome.DotTransId ?? attempt.PartnerTxId;
+    private async Task<bool> CannotBePaidAnymoreAsync(PaymentAttempt attempt, CancellationToken cancellationToken) =>
+        attempt.ExpiresOnUtc <= clock.GetUtcNow()
+        || !await commerceDbContext.Orders.AnyAsync(o => o.Id == attempt.OrderId && o.Status == OrderStatus.Pending, cancellationToken);
 
+    /// <summary>Closes a Pending (never charged) attempt and its order. Loses cleanly to a confirm that claimed it first.</summary>
+    private async Task<Result<DotOtpPaymentStatusDto>> CloseUnpaidAsync(
+        PaymentAttempt attempt, string userId, DotOtpConfig? config, CancellationToken cancellationToken)
+    {
+        attempt.MarkExpired();
+        var order = await commerceDbContext.Orders.FirstAsync(o => o.Id == attempt.OrderId, cancellationToken);
+        if (order.Status == OrderStatus.Pending)
+        {
+            order.MarkFailed();
+        }
+
+        try
+        {
+            await commerceDbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            var current = await FindOwnedAsync(attempt.Id, userId, tracking: false, cancellationToken);
+            return Result.Success(DotOtpStatus.ToDto(current!, config));
+        }
+
+        if (stockHold is not null)
+        {
+            await stockHold.ReleaseAsync(attempt.OrderId, "Payment closed unpaid", cancellationToken);
+        }
+
+        return Result.Success(DotOtpStatus.ToDto(attempt, config));
+    }
+
+    private async Task FailAsync(
+        PaymentAttempt attempt, Order order, string code, string? description, string eventType, CancellationToken cancellationToken)
+    {
+        attempt.MarkFailed(code, description);
+        if (order.Status == OrderStatus.Pending)
+        {
+            order.MarkFailed();
+        }
+
+        DotOtpAudit.Record(commerceDbContext, order.Id, eventType, "Failed", attempt, description);
+        await commerceDbContext.SaveChangesAsync(cancellationToken);
+        if (stockHold is not null)
+        {
+            await stockHold.ReleaseAsync(order.Id, "Payment failed", cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Records a charge and then completes the order. The charge is saved alone first; if anything after it
+    /// fails the payment stands and the order is held for an admin instead.
+    /// </summary>
+    /// <returns><see langword="false"/> only when the charge itself could not be saved (the attempt stays Verifying).</returns>
+    private async Task<bool> CompleteChargeAsync(
+        PaymentAttempt attempt, Order order, string providerTransactionId, string eventType, string? providerMessage, CancellationToken cancellationToken)
+    {
+        try
+        {
             // DOT's check response carries no amount: the server-priced expected amount is what was charged.
             attempt.MarkSucceeded(providerTransactionId, attempt.ExpectedAmount, attempt.ExpectedCurrency);
             order.RecordPayment(DotOtpLimits.Provider, providerTransactionId);
-            DotOtpAudit.Record(commerceDbContext, order.Id, "CheckPinSucceeded", "Paid", attempt, outcome.ResultDesc);
+            DotOtpAudit.Record(commerceDbContext, order.Id, eventType, "Paid", attempt, providerMessage);
+            await commerceDbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogCritical(
+                ex, "DOT CHARGED order {OrderId} (attempt {PaymentAttemptId}, DOT transaction {ProviderTransactionId}) but it could not be saved. Settle it from the order page.",
+                order.Id, attempt.Id, providerTransactionId);
+            ((DbContext)commerceDbContext).ChangeTracker.Clear();
+            return false;
+        }
+
+        var orderOpen = true;
+        try
+        {
+            await ApplySideEffectsAsync(attempt, order, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogCritical(ex, "Order {OrderId} is paid via DOT OTP but could not be completed; holding it for review.", order.Id);
+            orderOpen = await HoldPaidOrderAsync(order.Id, cancellationToken);
+        }
+
+        if (orderOpen)
+        {
+            await NotifyCustomerAsync(order, cancellationToken);
+        }
+
+        return true;
+    }
+
+    private async Task ApplySideEffectsAsync(PaymentAttempt attempt, Order order, CancellationToken cancellationToken)
+    {
+        await transactionService.ExecuteAsync(async ct =>
+        {
+            // Delivery runs in the fulfillment job below, never inline in the payment path.
+            order.MarkProcessing();
 
             var cart = await commerceDbContext.ShoppingCarts.Include(c => c.Items).FirstOrDefaultAsync(c => c.UserId == order.UserId, ct);
             cart?.Clear();
@@ -222,35 +404,75 @@ public sealed class DotOtpPaymentService(
 
             await referralLifecycle.ProcessOrderCompletedAsync(order, ct);
 
-            // Delivery runs in the fulfillment job below, never inline in the payment path.
-            order.MarkProcessing();
-
             await commerceDbContext.SaveChangesAsync(ct);
             await catalogDbContext.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        if (order.Status != OrderStatus.Completed)
-        {
-            await jobQueue.EnqueueAsync(
-                OperationalJobTypes.ExecuteOrderFulfillment,
-                JsonSerializer.Serialize(new { orderId = order.Id }),
-                OperationalJobPriority.High,
-                relatedEntityType: "Order",
-                relatedEntityId: order.Id.ToString(),
-                cancellationToken: cancellationToken);
-        }
+        await jobQueue.EnqueueAsync(
+            OperationalJobTypes.ExecuteOrderFulfillment,
+            JsonSerializer.Serialize(new { orderId = order.Id }),
+            OperationalJobPriority.High,
+            relatedEntityType: "Order",
+            relatedEntityId: order.Id.ToString(),
+            cancellationToken: cancellationToken);
+    }
 
-        await communicationService.SendAsync(new CommunicationRequest(
-            UserId: order.UserId,
-            TemplateKey: "OrderConfirmation",
-            Category: CommunicationCategory.Order,
-            Variables: new Dictionary<string, string>
+    /// <returns>Whether the order is still open (held for review) rather than cancelled with a refund owed.</returns>
+    private async Task<bool> HoldPaidOrderAsync(Guid orderId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Drop the half-applied side effects, or the save below would write them.
+            ((DbContext)commerceDbContext).ChangeTracker.Clear();
+            var order = await commerceDbContext.Orders.FirstAsync(o => o.Id == orderId, cancellationToken);
+            var cart = await commerceDbContext.ShoppingCarts.Include(c => c.Items).FirstOrDefaultAsync(c => c.UserId == order.UserId, cancellationToken);
+            cart?.Clear();
+
+            var open = order.Status is OrderStatus.Pending or OrderStatus.Processing;
+            string message;
+            if (open)
             {
-                ["OrderNumber"] = order.OrderNumber,
-                ["Total"] = order.TotalAmount.ToString("0.00"),
-            },
-            RelatedEntityType: "Order",
-            RelatedEntityId: order.Id.ToString(),
-            ActionUrl: $"/account/library?orderId={order.Id}"), cancellationToken);
+                message = $"Order {order.OrderNumber} was paid by wallet but could not be completed automatically (for example its coupon ran out meanwhile). Review it, then release the hold to deliver.";
+                order.PlaceOnHold(OrderHoldKind.ManualReview, message);
+            }
+            else
+            {
+                message = $"Order {order.OrderNumber} was already {order.Status.ToString().ToLowerInvariant()} when the wallet was charged. The money must be returned.";
+                order.SetAdminStatus(OrderStatus.Cancelled); // flags the refund as owed
+            }
+
+            commerceDbContext.OperationalAlerts.Add(OperationalAlert.Create(
+                "DOT_OTP_PAID_ORDER_NEEDS_REVIEW", "Paid wallet order needs review", message, OperationalAlertSeverity.Critical, "Order", orderId.ToString()));
+            await commerceDbContext.SaveChangesAsync(cancellationToken);
+            return open;
+        }
+        catch (Exception ex)
+        {
+            logger.LogCritical(ex, "Paid DOT OTP order {OrderId} could not even be held for review; it stays Paid and undelivered.", orderId);
+            return true;
+        }
+    }
+
+    private async Task NotifyCustomerAsync(Order order, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await communicationService.SendAsync(new CommunicationRequest(
+                UserId: order.UserId,
+                TemplateKey: "OrderConfirmation",
+                Category: CommunicationCategory.Order,
+                Variables: new Dictionary<string, string>
+                {
+                    ["OrderNumber"] = order.OrderNumber,
+                    ["Total"] = order.TotalAmount.ToString("0.00"),
+                },
+                RelatedEntityType: "Order",
+                RelatedEntityId: order.Id.ToString(),
+                ActionUrl: $"/account/library?orderId={order.Id}"), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Order confirmation for paid order {OrderId} could not be sent.", order.Id);
+        }
     }
 }

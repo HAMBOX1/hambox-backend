@@ -33,9 +33,7 @@ internal static class DotOtpPaymentEndpoints
         {
             var ipAddress = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var userAgent = httpContext.Request.Headers["User-Agent"].ToString() is { Length: > 0 } ua ? ua : "unknown";
-            var language = httpContext.Request.Headers["Accept-Language"].ToString() is { Length: > 0 } acceptLanguage
-                ? acceptLanguage.Split(',')[0].Split(';')[0].Trim()
-                : "en";
+            var language = RequestLanguage(httpContext);
 
             return ToHttp(await sender.Send(new InitiateDotOtpCheckoutCommand(
                 CheckoutEmail.Resolve(httpContext.User, request.Email), request.Country, request.PhoneNumber, request.CustomerName,
@@ -58,11 +56,19 @@ internal static class DotOtpPaymentEndpoints
         group.MapPost("payments/dot-otp/{paymentAttemptId:guid}/resend", async Task<Results<Ok<DotOtpPaymentStatusDto>, BadRequest<ProblemDetails>>> (
             Guid paymentAttemptId,
             [FromBody] ResendDotOtpPinRequest request,
-            ISender sender) => ToHttp(await sender.Send(new ResendDotOtpPinCommand(paymentAttemptId, request.PhoneNumber))))
+            HttpContext httpContext,
+            ISender sender) => ToHttp(await sender.Send(new ResendDotOtpPinCommand(paymentAttemptId, request.PhoneNumber, RequestLanguage(httpContext)))))
         .WithName("ResendDotOtpPin")
         .RequireAuthorization()
         .RequireCustomerContext()
         .RequireRateLimiting(CommerceRateLimitPolicies.CheckoutInitiation);
+
+        group.MapPost("payments/dot-otp/{paymentAttemptId:guid}/cancel", async Task<Results<Ok<DotOtpPaymentStatusDto>, BadRequest<ProblemDetails>>> (
+            Guid paymentAttemptId,
+            ISender sender) => ToHttp(await sender.Send(new CancelDotOtpPaymentCommand(paymentAttemptId))))
+        .WithName("CancelDotOtpPayment")
+        .RequireAuthorization()
+        .RequireCustomerContext();
 
         group.MapGet("payments/dot-otp/{paymentAttemptId:guid}/status", async Task<Results<Ok<DotOtpPaymentStatusDto>, BadRequest<ProblemDetails>>> (
             Guid paymentAttemptId,
@@ -71,6 +77,11 @@ internal static class DotOtpPaymentEndpoints
         .RequireAuthorization()
         .RequireCustomerContext();
     }
+
+    private static string RequestLanguage(HttpContext httpContext) =>
+        httpContext.Request.Headers["Accept-Language"].ToString() is { Length: > 0 } acceptLanguage
+            ? acceptLanguage.Split(',')[0].Split(';')[0].Trim()
+            : "en";
 
     private static Results<Ok<DotOtpPaymentStatusDto>, BadRequest<ProblemDetails>> ToHttp(Result<DotOtpPaymentStatusDto> result) =>
         result.IsSuccess

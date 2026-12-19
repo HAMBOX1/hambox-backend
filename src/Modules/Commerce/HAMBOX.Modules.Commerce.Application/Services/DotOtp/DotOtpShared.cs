@@ -17,6 +17,15 @@ public static class DotOtpLimits
     /// <summary>Maximum PIN sends (initial + resends) per payment attempt.</summary>
     public const int MaxSends = 3;
 
+    /// <summary>Wrong PINs accepted per payment before it is closed (PIN guessing).</summary>
+    public const int MaxWrongPins = 5;
+
+    /// <summary>New payments (each one sends an SMS) a customer can start per hour.</summary>
+    public const int MaxPaymentsPerHour = 10;
+
+    /// <summary>How long after the PIN expires a still-unanswered check counts as lost rather than in flight.</summary>
+    public static readonly TimeSpan ReviewAfter = TimeSpan.FromMinutes(1);
+
     public const string Provider = "DotOtp";
 
     public const string GatewayKey = "dototp";

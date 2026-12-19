@@ -55,6 +55,11 @@ public static class DotOtpMsisdn
             value = prefix + value;
         }
 
+        if (value.StartsWith(prefix + "0", StringComparison.Ordinal))
+        {
+            value = prefix + value[(prefix.Length + 1)..]; // "+962 079…": the local 0 is not part of the international number
+        }
+
         if (value.Length is < 11 or > 15)
         {
             return false;

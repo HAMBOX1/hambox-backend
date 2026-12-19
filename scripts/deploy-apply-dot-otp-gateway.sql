@@ -1,5 +1,15 @@
--- DOT OTP wallets (Jordan: Zain Cash / Orange Money / UWallet) — migration 20261219012105_AddDotOtpGateway.
--- Idempotent. Run BEFORE deploying the code. Contains Arabic text: run sqlcmd with -f 65001.
+-- DOT OTP wallets (Jordan: Zain Cash / Orange Money / UWallet) - migration 20261219012105_AddDotOtpGateway.
+-- Idempotent and all-or-nothing. Run BEFORE deploying the code. Contains Arabic text, so -f 65001 is required:
+--   sqlcmd -b -I -f 65001 -i deploy-apply-dot-otp-gateway.sql   (plus server / login / database options)
+
+-- PaymentAttempts has a filtered index: without this its ALTERs fail with Msg 1934 (sqlcmd defaults to OFF).
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+-- Any error rolls the whole script back and stops it.
+SET XACT_ABORT ON;
+GO
+
+BEGIN TRANSACTION;
 
 IF COLUMNPROPERTY(OBJECT_ID('commerce.PaymentAttempts'), 'ExpectedAmount', 'Scale') = 2
 BEGIN
@@ -39,6 +49,15 @@ BEGIN
          SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET());
 END;
 
+-- Never record the migration unless the schema the code needs is really there.
+IF COL_LENGTH('commerce.PaymentAttempts', 'OtpExpiresOnUtc') IS NULL
+    OR COL_LENGTH('commerce.PaymentAttempts', 'OtpSendCount') IS NULL
+    OR COLUMNPROPERTY(OBJECT_ID('commerce.PaymentAttempts'), 'ExpectedAmount', 'Scale') <> 3
+    OR COLUMNPROPERTY(OBJECT_ID('commerce.PaymentAttempts'), 'VerifiedAmount', 'Scale') <> 3
+BEGIN
+    THROW 50001, 'DOT OTP schema is incomplete; nothing was applied.', 1;
+END;
+
 IF NOT EXISTS (
     SELECT 1 FROM [commerce].[__EFMigrationsHistory]
     WHERE [MigrationId] = N'20261219012105_AddDotOtpGateway')
@@ -46,3 +65,6 @@ BEGIN
     INSERT INTO [commerce].[__EFMigrationsHistory] ([MigrationId], [ProductVersion])
     VALUES (N'20261219012105_AddDotOtpGateway', N'10.0.9');
 END;
+
+COMMIT TRANSACTION;
+GO
