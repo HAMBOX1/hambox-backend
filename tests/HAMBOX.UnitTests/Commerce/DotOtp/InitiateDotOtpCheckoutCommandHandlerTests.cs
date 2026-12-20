@@ -30,7 +30,7 @@ public sealed class InitiateDotOtpCheckoutCommandHandlerTests
         var attempt = await h.CommerceDb.PaymentAttempts.SingleAsync();
         Assert.Equal("DotOtp", attempt.Provider);
         Assert.Equal(PaymentAttemptStatus.Pending, attempt.Status);
-        Assert.Equal("215", attempt.OperatorId);
+        Assert.Equal("132", attempt.OperatorId);
         Assert.Equal("svc-default", attempt.ServiceId);
         Assert.Equal("otp-1", attempt.ProviderReferenceCode);
         Assert.Equal(7.090m, attempt.ExpectedAmount);
@@ -43,7 +43,7 @@ public sealed class InitiateDotOtpCheckoutCommandHandlerTests
         Assert.Equal(5, h.InventoryEngine.AvailableStockByVariant[variant.Id]); // nothing committed before payment
 
         var send = Assert.Single(h.Gateway.SendCalls);
-        Assert.Equal(215, send.OpId);
+        Assert.Equal(132, send.OpId);
         Assert.Equal("svc-default", send.ServiceId);
         Assert.Equal(7.090m, send.Amount);
         Assert.Equal(attempt.PartnerTxId, send.PartnerTxId);
@@ -68,8 +68,8 @@ public sealed class InitiateDotOtpCheckoutCommandHandlerTests
     {
         var h = DotOtpTestHarness.Create();
         h.UseConfig(DotOtpConfigDefaults.JordanSeedJson.Replace(
-            "\"opId\": 215, \"country\": \"JO\", \"currency\": \"JOD\", \"currencyPerUsd\": 0.709, \"minAmount\": null, \"otpValiditySeconds\": 60, \"msisdnPrefix\": \"962\", \"serviceId\": null",
-            "\"opId\": 215, \"country\": \"JO\", \"currency\": \"JOD\", \"currencyPerUsd\": 0.709, \"minAmount\": null, \"otpValiditySeconds\": 60, \"msisdnPrefix\": \"962\", \"serviceId\": \"zain-svc\""));
+            "\"opId\": 132, \"country\": \"JO\", \"currency\": \"JOD\", \"currencyPerUsd\": 0.709, \"minAmount\": null, \"otpValiditySeconds\": 60, \"msisdnPrefix\": \"962\", \"serviceId\": null",
+            "\"opId\": 132, \"country\": \"JO\", \"currency\": \"JOD\", \"currencyPerUsd\": 0.709, \"minAmount\": null, \"otpValiditySeconds\": 60, \"msisdnPrefix\": \"962\", \"serviceId\": \"zain-svc\""));
         await h.SeedCartWithProductAsync();
 
         await h.InitiateHandler.Handle(DotOtpTestHarness.Command(), CancellationToken.None);

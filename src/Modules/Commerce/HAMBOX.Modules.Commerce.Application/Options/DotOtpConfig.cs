@@ -170,18 +170,18 @@ public static partial class DotOtpConfigParser
 public static class DotOtpConfigDefaults
 {
     /// <summary>
-    /// Jordan seed (DOT, Dec 2026): opIds 215 Zain Cash, 126 Orange Money, 151 UWallet. Orange Money
-    /// minimum 1 JOD and 1-minute OTP validity are DOT-confirmed; the 60 s validity for the other two
-    /// is assumed until DOT says otherwise. 0.709 JOD per USD is the JOD peg.
+    /// Jordan seed (DOT, Dec 2026): opIds 132 Zain Cash, 126 Orange Money, 151 UWallet. DOT-confirmed:
+    /// Orange Money minimum 1 JOD and 1-minute OTP, UWallet 5-minute OTP; Zain Cash's 60 s validity is
+    /// assumed until DOT confirms it. 0.709 JOD per USD is the JOD peg.
     /// </summary>
     public const string JordanSeedJson = """
         {
           "otpMessage": "Your HAMBOX payment code is ##",
           "otpMessageAr": "رمز الدفع الخاص بك في HAMBOX هو ##",
           "wallets": [
-            { "key": "zaincash-jo", "nameEn": "Zain Cash", "nameAr": "زين كاش", "opId": 215, "country": "JO", "currency": "JOD", "currencyPerUsd": 0.709, "minAmount": null, "otpValiditySeconds": 60, "msisdnPrefix": "962", "serviceId": null, "enabled": true },
+            { "key": "zaincash-jo", "nameEn": "Zain Cash", "nameAr": "زين كاش", "opId": 132, "country": "JO", "currency": "JOD", "currencyPerUsd": 0.709, "minAmount": null, "otpValiditySeconds": 60, "msisdnPrefix": "962", "serviceId": null, "enabled": true },
             { "key": "orangemoney-jo", "nameEn": "Orange Money", "nameAr": "أورنج موني", "opId": 126, "country": "JO", "currency": "JOD", "currencyPerUsd": 0.709, "minAmount": 1.0, "otpValiditySeconds": 60, "msisdnPrefix": "962", "serviceId": null, "enabled": true },
-            { "key": "uwallet-jo", "nameEn": "UWallet", "nameAr": "يو والت", "opId": 151, "country": "JO", "currency": "JOD", "currencyPerUsd": 0.709, "minAmount": null, "otpValiditySeconds": 60, "msisdnPrefix": "962", "serviceId": null, "enabled": true }
+            { "key": "uwallet-jo", "nameEn": "UWallet", "nameAr": "يو والت", "opId": 151, "country": "JO", "currency": "JOD", "currencyPerUsd": 0.709, "minAmount": null, "otpValiditySeconds": 300, "msisdnPrefix": "962", "serviceId": null, "enabled": true }
           ]
         }
         """;
@@ -189,9 +189,8 @@ public static class DotOtpConfigDefaults
 
 public static class DotOtpAmount
 {
-    private static readonly HashSet<string> ThreeDecimalCurrencies = new(StringComparer.OrdinalIgnoreCase) { "JOD", "KWD", "BHD", "OMR" };
-
-    public static int DecimalsFor(string currency) => ThreeDecimalCurrencies.Contains(currency) ? 3 : 2;
+    /// <summary>DOT (Dec 2026): amounts are sent with 2 decimals, whatever the currency (JOD included).</summary>
+    public static int DecimalsFor(string currency) => 2;
 
     public static decimal ToChargeAmount(decimal usd, DotOtpWallet wallet) =>
         Math.Round(usd * wallet.CurrencyPerUsd, DecimalsFor(wallet.Currency), MidpointRounding.AwayFromZero);

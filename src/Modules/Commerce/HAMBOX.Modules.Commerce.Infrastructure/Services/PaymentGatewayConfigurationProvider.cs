@@ -87,14 +87,16 @@ internal sealed class PaymentGatewayConfigurationProvider(
     {
         var row = await GetRowAsync("dototp", cancellationToken);
         var defaults = dotOtpOptions.Value;
+        // DOT (Dec 2026): the wallets use the same partner account as the existing DOT integration.
+        var previous = dotFawryOptions.Value;
 
         return new DotOtpSettings
         {
             BaseUrl = Coalesce(row?.BaseUrl, defaults.BaseUrl),
-            PartnerId = Coalesce(row?.AccountId, defaults.PartnerId),
-            ServiceId = Coalesce(row?.SecondaryId, defaults.ServiceId),
-            Username = Coalesce(row?.ApiKey, defaults.Username),
-            Password = Coalesce(row?.ApiSecret, defaults.Password),
+            PartnerId = Coalesce(row?.AccountId, Coalesce(defaults.PartnerId, previous.PartnerId)),
+            ServiceId = Coalesce(row?.SecondaryId, Coalesce(defaults.ServiceId, previous.ServiceId)),
+            Username = Coalesce(row?.ApiKey, Coalesce(defaults.Username, previous.Username)),
+            Password = Coalesce(row?.ApiSecret, Coalesce(defaults.Password, previous.Password)),
             IsTestMode = row?.IsTestMode ?? defaults.IsTestMode,
             RequestTimeoutSeconds = defaults.RequestTimeoutSeconds,
             AdditionalConfigJson = row?.AdditionalConfigJson ?? defaults.AdditionalConfigJson,

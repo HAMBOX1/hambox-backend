@@ -22,14 +22,15 @@ public sealed class DotOtpSettings
 
     public string Password { get; init; } = string.Empty;
 
-    /// <summary>The gateway row's test-mode toggle: true sends to DOT's staging path.</summary>
+    /// <summary>The gateway row's test-mode toggle. DOT has no staging API for wallets, so it changes nothing here.</summary>
     public bool IsTestMode { get; init; }
 
     public int RequestTimeoutSeconds { get; init; } = 15;
 
     public string? AdditionalConfigJson { get; init; }
 
-    public string OtpPath => IsTestMode ? "/lb2/PartnersDirectBilling-Staging/otp/" : "/lb2/PartnersDirectBilling/otp/";
+    /// <summary>DOT (Dec 2026): wallets have production only; tests run there with DOT-supplied numbers and PINs.</summary>
+    public string OtpPath => "/lb2/PartnersDirectBilling/otp/";
 
     public bool HasCredentials =>
         !string.IsNullOrWhiteSpace(PartnerId) && !string.IsNullOrWhiteSpace(Username) && !string.IsNullOrWhiteSpace(Password);
