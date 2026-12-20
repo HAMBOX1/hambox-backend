@@ -33,7 +33,7 @@ public sealed class DotOtpPaymentGatewayTests
         new("p1", 215, "svc", "962791234567", 7.09m, "Your code is ##");
 
     [Fact]
-    public async Task SendPin_PostsSpecBody_ToStagingPathWhenTestMode()
+    public async Task SendPin_PostsSpecBody_ToProductionPathEvenInTestMode()
     {
         handler.StatusCode = HttpStatusCode.Created;
         handler.ResponseBody = """{"resultCode":"0","resultDesc":"ok","otpId":"otp-1"}""";
@@ -42,7 +42,7 @@ public sealed class DotOtpPaymentGatewayTests
 
         var (request, body) = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Post, request.Method);
-        Assert.Equal("https://dot-jo.biz/lb2/PartnersDirectBilling-Staging/otp/send/", request.RequestUri!.ToString());
+        Assert.Equal("https://dot-jo.biz/lb2/PartnersDirectBilling/otp/send/", request.RequestUri!.ToString());
         Assert.Equal("Basic", request.Headers.Authorization!.Scheme);
         Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes("u:p")), request.Headers.Authorization.Parameter);
         Assert.Equal("partner-1", Assert.Single(request.Headers.GetValues("PartnerId")));
@@ -115,7 +115,7 @@ public sealed class DotOtpPaymentGatewayTests
         await CreateGateway().CheckPinAsync("otp-1", "12345", CancellationToken.None);
 
         var (request, body) = Assert.Single(handler.Requests);
-        Assert.Equal("https://dot-jo.biz/lb2/PartnersDirectBilling-Staging/otp/check/", request.RequestUri!.ToString());
+        Assert.Equal("https://dot-jo.biz/lb2/PartnersDirectBilling/otp/check/", request.RequestUri!.ToString());
         using var json = JsonDocument.Parse(body);
         Assert.Equal("otp-1", json.RootElement.GetProperty("otpId").GetString());
         Assert.Equal("12345", json.RootElement.GetProperty("pin").GetString());

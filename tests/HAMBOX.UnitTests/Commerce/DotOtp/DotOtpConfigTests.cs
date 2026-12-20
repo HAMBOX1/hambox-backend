@@ -20,7 +20,7 @@ public sealed class DotOtpConfigTests
         var result = DotOtpConfigParser.Parse(DotOtpConfigDefaults.JordanSeedJson);
 
         Assert.True(result.IsSuccess, result.IsFailure ? result.Error.Description : null);
-        Assert.Equal(new[] { 215, 126, 151 }, result.Value.Wallets.Select(w => w.OpId));
+        Assert.Equal(new[] { 132, 126, 151 }, result.Value.Wallets.Select(w => w.OpId));
         Assert.All(result.Value.Wallets, w => Assert.Equal("JOD", w.Currency));
         Assert.Equal(1.0m, result.Value.FindEnabled("ORANGEMONEY-JO")!.MinAmount);
         Assert.Contains("##", result.Value.OtpMessage);
@@ -88,27 +88,37 @@ public sealed class DotOtpConfigTests
         Assert.Null(config.FindEnabled("unknown"));
     }
 
+    // DOT (Dec 2026): "kindly send the amount as 2 decimals", JOD included.
     [Fact]
-    public void ToChargeAmount_Jod_RoundsTo3Decimals()
+    public void ToChargeAmount_Jod_RoundsTo2Decimals()
     {
-        Assert.Equal(7.090m, DotOtpAmount.ToChargeAmount(10m, JordanWallet()));
+        Assert.Equal(0.89m, DotOtpAmount.ToChargeAmount(1.25m, JordanWallet())); // 0.88625
+        Assert.Equal(7.09m, DotOtpAmount.ToChargeAmount(10m, JordanWallet()));
     }
 
     [Fact]
     public void ToChargeAmount_Jod_RoundsAwayFromZero()
     {
-        Assert.Equal(0.355m, DotOtpAmount.ToChargeAmount(0.5m, JordanWallet())); // 0.3545
+        Assert.Equal(3.55m, DotOtpAmount.ToChargeAmount(5m, JordanWallet())); // 3.545; banker's rounding would give 3.54
     }
 
     [Theory]
-    [InlineData("EGP", 2)]
-    [InlineData("JOD", 3)]
-    [InlineData("kwd", 3)]
-    [InlineData("BHD", 3)]
-    [InlineData("OMR", 3)]
-    [InlineData("SAR", 2)]
-    public void DecimalsFor_MatchesCurrencyMinorUnits(string currency, int decimals)
+    [InlineData("EGP")]
+    [InlineData("JOD")]
+    [InlineData("kwd")]
+    public void DecimalsFor_IsAlways2_AsDotRequires(string currency)
     {
-        Assert.Equal(decimals, DotOtpAmount.DecimalsFor(currency));
+        Assert.Equal(2, DotOtpAmount.DecimalsFor(currency));
+    }
+
+    [Fact]
+    public void JordanSeed_UsesDotConfirmedOpIdsAndOtpValidity()
+    {
+        var config = DotOtpConfigParser.Parse(DotOtpConfigDefaults.JordanSeedJson).Value;
+        Assert.Equal(132, config.FindEnabled("zaincash-jo")!.OpId);
+        Assert.Equal(126, config.FindEnabled("orangemoney-jo")!.OpId);
+        Assert.Equal(151, config.FindEnabled("uwallet-jo")!.OpId);
+        Assert.Equal(60, config.FindEnabled("orangemoney-jo")!.OtpValiditySeconds);
+        Assert.Equal(300, config.FindEnabled("uwallet-jo")!.OtpValiditySeconds);
     }
 }
