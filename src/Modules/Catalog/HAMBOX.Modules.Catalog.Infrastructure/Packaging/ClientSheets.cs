@@ -54,6 +54,11 @@ internal static class ClientSheets
             }
 
             var key = Get(rows[i], "CategoryKey");
+            if (!IsInternal(rows[i]) && slugs[i].Length == 0)
+            {
+                slugs[i] = key; // a row with neither slug nor name can only mean the existing category our export keyed by its slug
+            }
+
             if (key.Length > 0)
             {
                 keyToSlug[key] = slugs[i];
@@ -67,9 +72,9 @@ internal static class ClientSheets
             {
                 var parent = Get(r, "ParentCategoryKey");
                 return new ParsedCollectionRow(
-                    i + 1, Get(r, "NameEN"), CatalogImportParser.NullIfEmpty(Get(r, "DescriptionEN")), null, null,
+                    CatalogImportParser.RowNumber(r, i), Get(r, "NameEN"), CatalogImportParser.NullIfEmpty(Get(r, "DescriptionEN")), null, null,
                     parent.Length == 0 ? null : keyToName.GetValueOrDefault(parent, parent),
-                    CatalogImportParser.ParseInt(Get(r, "SortOrder"), 0));
+                    OptionalInt(Get(r, "SortOrder")));
             })
             .ToList();
 
@@ -79,18 +84,19 @@ internal static class ClientSheets
             var status = CatalogImportParser.NullIfEmpty(Get(r, "Status"));
             var parent = Get(r, "ParentCategoryKey");
             return new ParsedCategoryRow(
-                i + 1,
+                CatalogImportParser.RowNumber(r, i),
                 slugs[i],
                 Get(r, "NameEN"),
                 CatalogImportParser.NullIfEmpty(Get(r, "NameAR")),
                 parent.Length == 0 ? null : keyToSlug.GetValueOrDefault(parent, parent),
-                status is null || status.Equals("Active", StringComparison.OrdinalIgnoreCase),
-                CatalogImportParser.ParseInt(Get(r, "SortOrder"), 0),
+                status?.Equals("Active", StringComparison.OrdinalIgnoreCase),
+                OptionalInt(Get(r, "SortOrder")),
                 status,
                 CatalogImportParser.NullIfEmpty(Get(r, "DescriptionEN")),
                 CatalogImportParser.NullIfEmpty(Get(r, "DescriptionAR")),
                 List(Get(r, "FilterGroups")),
-                List(Get(r, "ExcludedFilterGroups")));
+                List(Get(r, "ExcludedFilterGroups")),
+                List(Get(r, "ClearFields")));
         }).ToList();
 
         return (categories, collections);
@@ -125,12 +131,13 @@ internal static class ClientSheets
             var groupNames = List(Get(r, "VariantGroups"));
             var rules = GroupRules(Get(r, "GroupRules"));
             parentInfo[key] = (name, groupNames);
+            var rowNumber = CatalogImportParser.RowNumber(r, i);
             products.Add(new ParsedProductRow(
-                i + 1, key, name,
+                rowNumber, key, name,
                 CatalogImportParser.NullIfEmpty(Get(r, "NameAR")),
                 CatalogImportParser.NullIfEmpty(Get(r, "DescriptionEN")),
                 CatalogImportParser.NullIfEmpty(Get(r, "DescriptionAR")),
-                null, Get(r, "PrimaryCategory"), CatalogImportParser.NullIfEmpty(Get(r, "Status")), 0, [],
+                null, Get(r, "PrimaryCategory"), CatalogImportParser.NullIfEmpty(Get(r, "Status")), null, [],
                 List(Get(r, "AdditionalCategories")), List(Get(r, "InternalCategories")),
                 CatalogImportParser.NullIfEmpty(Get(r, "AdditionalDescriptionEN")),
                 CatalogImportParser.NullIfEmpty(Get(r, "AdditionalDescriptionAR")),
@@ -139,13 +146,17 @@ internal static class ClientSheets
                 OptionalInt(Get(r, "SortOrder")),
                 ParseOperation(Get(r, "Operation")),
                 true,
-                List(Get(r, "ClearFields"))));
+                List(Get(r, "ClearFields")),
+                CatalogImportParser.UnknownOperation(Get(r, "Operation"))));
             for (var g = 0; g < groupNames.Count; g++)
             {
-                var rule = rules.GetValueOrDefault(groupNames[g]);
-                groups.Add(new ParsedOptionGroupRow(
-                    key, groupNames[g], rule?.DisplayName ?? groupNames[g], rule?.ParentKey, g,
-                    rule?.IsRequired ?? true, groups.Count + 1, null, rule?.ParentKey is not null));
+                // One group name may stand for several conditional groups, one under each option that reveals it.
+                foreach (var rule in rules[groupNames[g]].DefaultIfEmpty())
+                {
+                    groups.Add(new ParsedOptionGroupRow(
+                        key, groupNames[g], rule?.DisplayName ?? groupNames[g], rule?.ParentKey, rule is null ? g : null,
+                        rule?.IsRequired ?? true, rowNumber, null, rule?.ParentKey is not null, rule is null));
+                }
             }
         }
 
@@ -160,39 +171,46 @@ internal static class ClientSheets
 
             var parentKey = Get(r, "ParentSKU");
             parentInfo.TryGetValue(parentKey, out var parent);
+            var rowNumber = CatalogImportParser.RowNumber(r, i);
             var chosen = VariantOptions(r, parent.Name ?? string.Empty, parent.Groups ?? []);
             foreach (var (group, value) in chosen)
             {
                 if (seenOptions.Add((parentKey.ToUpperInvariant(), group.ToUpperInvariant(), value.ToUpperInvariant())))
                 {
-                    options.Add(new ParsedOptionRow(parentKey, group, value, value, options.Count, options.Count + 1));
+                    options.Add(new ParsedOptionRow(parentKey, group, value, value, options.Count, rowNumber, null, true));
                 }
             }
 
             variants.Add(new ParsedVariantRow(
-                i + 1,
+                rowNumber,
                 CatalogImportParser.NullIfEmpty(Get(r, "SKU")),
                 parentKey,
                 null, null,
                 CatalogImportParser.NullIfEmpty(Get(r, "Status")),
-                5, null,
+                null, null,
                 chosen.Select(c => c.Value).ToList(),
                 CatalogImportParser.NullIfEmpty(Get(r, "AdditionalDescriptionEN")),
                 ParseOperation(Get(r, "Operation")),
                 Flag(Get(r, "ReplaceOptions")),
                 OptionalInt(Get(r, "SortOrder")),
                 chosen.Select(c => new KeyValuePair<string, string>(c.Group, c.Value)).ToList(),
-                List(Get(r, "ClearFields"))));
+                List(Get(r, "ClearFields")),
+                CatalogImportParser.UnknownOperation(Get(r, "Operation")),
+                ParentOnlyColumns.Where(c => Get(r, c).Length > 0).ToList()));
         }
 
         return (products, groups, options, variants);
     }
 
+    /// <summary>Columns of the shared sheet a variant has no field for: a filled cell is reported, not silently dropped.</summary>
+    private static readonly string[] ParentOnlyColumns =
+        ["DescriptionEN", "DescriptionAR", "AdditionalDescriptionAR", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef"];
+
     private sealed record GroupRule(string DisplayName, bool IsRequired, string? ParentKey);
 
-    private static Dictionary<string, GroupRule> GroupRules(string value)
+    private static ILookup<string, GroupRule> GroupRules(string value)
     {
-        var result = new Dictionary<string, GroupRule>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<(string Group, GroupRule Rule)>();
         foreach (var part in value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var pieces = part.Split(':', 4, StringSplitOptions.TrimEntries);
@@ -203,10 +221,10 @@ internal static class ClientSheets
 
             var required = pieces.Length < 3 || !pieces[2].Equals("Optional", StringComparison.OrdinalIgnoreCase);
             var parent = pieces.Length > 3 && pieces[3].Length > 0 ? pieces[3] : null;
-            result.TryAdd(pieces[0], new GroupRule(pieces[1], required, parent));
+            result.Add((pieces[0], new GroupRule(pieces[1].Length > 0 ? pieces[1] : pieces[0], required, parent)));
         }
 
-        return result;
+        return result.ToLookup(r => r.Group, r => r.Rule, StringComparer.OrdinalIgnoreCase);
     }
 
     private static CatalogImportOperation ParseOperation(string value) =>

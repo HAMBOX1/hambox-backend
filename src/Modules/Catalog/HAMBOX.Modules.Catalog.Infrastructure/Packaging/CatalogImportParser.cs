@@ -126,8 +126,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         var options = optionRows.Select((r, i) => ToOptionRow(r, i)).ToList();
         var groupKeys = groups.Select(g => (g.ProductImportKey.ToUpperInvariant(), g.Key.ToUpperInvariant())).ToHashSet();
         groups.AddRange(package.OptionGroups
-            .Where(g => !groupKeys.Contains((g.ProductImportKey.ToUpperInvariant(), g.Key.ToUpperInvariant())))
-            .Select(g => g with { RowNumber = package.OptionGroups.Count }));
+            .Where(g => !groupKeys.Contains((g.ProductImportKey.ToUpperInvariant(), g.Key.ToUpperInvariant()))));
 
         var optionKeys = options.Select(o => (o.ProductImportKey.ToUpperInvariant(), o.GroupKey.ToUpperInvariant(), o.Value.ToUpperInvariant())).ToHashSet();
         options.AddRange(package.Options
@@ -157,7 +156,8 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         }
 
         var rows = ReadSheetRows(productsSheet);
-        foreach (var sheet in workbook.Worksheets.Where(s => !NonCategorySheets.Contains(s.Name.Trim())))
+        var tabs = workbook.Worksheets.Where(s => !NonCategorySheets.Contains(s.Name.Trim())).ToList();
+        foreach (var sheet in tabs)
         {
             var category = sheet.Name.Trim();
             foreach (var row in ReadSheetRows(sheet))
@@ -171,7 +171,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
             }
         }
 
-        return rows;
+        return Renumbered(rows, tabs.Count > 0);
     }
 
     /// <summary>
@@ -188,7 +188,8 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         }
 
         var rows = ReadSheetRows(primary);
-        foreach (var sheet in workbook.Worksheets.Where(s => !NonCategorySheets.Contains(s.Name.Trim())))
+        var tabs = workbook.Worksheets.Where(s => !NonCategorySheets.Contains(s.Name.Trim())).ToList();
+        foreach (var sheet in tabs)
         {
             var parent = sheet.Name.Trim();
             foreach (var row in ReadSheetRows(sheet))
@@ -202,7 +203,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
             }
         }
 
-        return rows;
+        return Renumbered(rows, tabs.Count > 0);
     }
 
     private static IXLWorksheet? FindSheet(XLWorkbook workbook, string name) =>
@@ -228,19 +229,24 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
             return [];
         }
 
-        var headers = headerRow.CellsUsed().Select(c => c.GetString().Trim()).ToList();
+        // Keyed by the header's own column: a blank header in between must not shift the cells after it.
+        var headers = headerRow.CellsUsed()
+            .Select(c => (Name: c.GetString().Trim(), Column: c.Address.ColumnNumber))
+            .Where(h => h.Name.Length > 0)
+            .ToList();
 
         var rows = new List<Dictionary<string, string>>();
         foreach (var row in worksheet.RowsUsed().Where(r => r.RowNumber() > headerRow.RowNumber()))
         {
             var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            for (var i = 0; i < headers.Count; i++)
+            foreach (var (name, column) in headers)
             {
-                dict[headers[i]] = CellText(row.Cell(i + 1));
+                dict[name] = CellText(row.Cell(column));
             }
 
             if (dict.Values.Any(v => v.Length > 0))
             {
+                dict[RowKey] = row.RowNumber().ToString(CultureInfo.InvariantCulture);
                 rows.Add(dict);
             }
         }
@@ -258,9 +264,21 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
     {
         using var reader = new StreamReader(stream);
         var lines = new List<string>();
+        var pending = string.Empty;
         while (reader.ReadLine() is { } line)
         {
-            lines.Add(line);
+            // A quoted cell may span lines: the record goes on until its quotes are closed.
+            pending = pending.Length == 0 ? line : $"{pending}\n{line}";
+            if (pending.Count(c => c == '"') % 2 == 0)
+            {
+                lines.Add(pending);
+                pending = string.Empty;
+            }
+        }
+
+        if (pending.Length > 0)
+        {
+            lines.Add(pending);
         }
 
         if (lines.Count == 0)
@@ -336,25 +354,42 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
 
     // ---------- row mappers ----------
 
+    /// <summary>Holds the row's own number in its sheet, so every message names the row the admin sees in Excel.</summary>
+    internal const string RowKey = "\u0001row";
+
+    internal static int RowNumber(Dictionary<string, string> row, int index) =>
+        row.TryGetValue(RowKey, out var number) ? int.Parse(number, CultureInfo.InvariantCulture) : index + 1;
+
+    /// <summary>Rows gathered from several tabs are numbered in one run: two tabs have the same row numbers.</summary>
+    private static List<Dictionary<string, string>> Renumbered(List<Dictionary<string, string>> rows, bool severalTabs)
+    {
+        if (severalTabs)
+        {
+            rows.ForEach(r => r.Remove(RowKey));
+        }
+
+        return rows;
+    }
+
     private static string Get(Dictionary<string, string> row, string key) => row.GetValueOrDefault(key, string.Empty);
 
     private static ParsedCategoryRow ToCategoryRow(Dictionary<string, string> row, int index) => new(
-        index + 1,
+        RowNumber(row, index),
         Get(row, "Slug"),
         Get(row, "NameEn"),
         NullIfEmpty(Get(row, "NameAr")),
         NullIfEmpty(Get(row, "ParentSlug")),
-        ParseBool(Get(row, "IsActive"), true),
-        ParseInt(Get(row, "SortOrder"), 0));
+        string.IsNullOrWhiteSpace(Get(row, "IsActive")) ? null : ParseBool(Get(row, "IsActive"), true),
+        OptionalInt(Get(row, "SortOrder")));
 
     private static ParsedCollectionRow ToCollectionRow(Dictionary<string, string> row, int index) => new(
-        index + 1,
+        RowNumber(row, index),
         Get(row, "Name"),
         NullIfEmpty(Get(row, "Description")),
         NullIfEmpty(Get(row, "Color")),
         NullIfEmpty(Get(row, "Icon")),
         NullIfEmpty(Get(row, "ParentName")),
-        ParseInt(Get(row, "SortOrder"), 0));
+        OptionalInt(Get(row, "SortOrder")));
 
     private static ParsedProductRow ToProductRow(Dictionary<string, string> row, int index)
     {
@@ -368,7 +403,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         }
 
         return new ParsedProductRow(
-            index + 1,
+            RowNumber(row, index),
             importKey,
             nameEn,
             NullIfEmpty(Get(row, "NameAr")),
@@ -385,10 +420,11 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
             null,
             null,
             parentSku,
-            string.IsNullOrWhiteSpace(Get(row, "SortOrder")) ? null : ParseInt(Get(row, "SortOrder"), 0),
+            OptionalInt(Get(row, "SortOrder")),
             ParseOperation(Get(row, "Operation")),
             false,
-            SplitList(Get(row, "ClearFields")));
+            SplitList(Get(row, "ClearFields")),
+            UnknownOperation(Get(row, "Operation")));
     }
 
     private static ParsedOptionGroupRow ToOptionGroupRow(Dictionary<string, string> row, int index) => new(
@@ -396,9 +432,9 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         Get(row, "GroupKey"),
         Get(row, "DisplayName"),
         NullIfEmpty(Get(row, "ParentGroupKey")),
-        ParseInt(Get(row, "SortOrder"), 0),
+        OptionalInt(Get(row, "SortOrder")),
         ParseBool(Get(row, "IsRequired"), false),
-        index + 1,
+        RowNumber(row, index),
         NullIfEmpty(Get(row, "DisplayNameAr")),
         Flag(Get(row, "IsConditional")) || NullIfEmpty(Get(row, "ParentGroupKey")) is not null);
 
@@ -407,26 +443,27 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         Get(row, "GroupKey"),
         Get(row, "Value"),
         Get(row, "Label"),
-        ParseInt(Get(row, "SortOrder"), 0),
-        index + 1,
+        OptionalInt(Get(row, "SortOrder")),
+        RowNumber(row, index),
         NullIfEmpty(Get(row, "LabelAr")));
 
     private static ParsedVariantRow ToVariantRow(Dictionary<string, string> row, int index) => new(
-        index + 1,
+        RowNumber(row, index),
         NullIfEmpty(Get(row, "Sku")),
         Get(row, "ProductImportKey"),
         ParseNullableDecimal(Get(row, "PriceOverride")),
         ParseNullableDecimal(Get(row, "ComparePrice")),
         NullIfEmpty(Get(row, "Status")),
-        ParseInt(Get(row, "LowStockThreshold"), 5),
+        OptionalInt(Get(row, "LowStockThreshold")),
         null,
         SplitList(Get(row, "SelectedOptionValues")),
         null,
         ParseOperation(Get(row, "Operation")),
         Flag(Get(row, "ReplaceOptions")),
-        string.IsNullOrWhiteSpace(Get(row, "SortOrder")) ? null : ParseInt(Get(row, "SortOrder"), 0),
+        OptionalInt(Get(row, "SortOrder")),
         ParseOptionPairs(Get(row, "SelectedOptionPairs")),
-        SplitList(Get(row, "ClearFields")));
+        SplitList(Get(row, "ClearFields")),
+        UnknownOperation(Get(row, "Operation")));
 
     private static IReadOnlyList<KeyValuePair<string, string>> ParseOptionPairs(string value) =>
         value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -434,6 +471,13 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
             .Where(p => p.Length == 2 && p[0].Length > 0 && p[1].Length > 0)
             .Select(p => new KeyValuePair<string, string>(p[0], p[1]))
             .ToList();
+
+    internal static int? OptionalInt(string value) =>
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? result : null;
+
+    /// <summary>The cell's text when it is not an operation we know, so a typo is reported instead of running as Auto.</summary>
+    internal static string? UnknownOperation(string value) =>
+        value.Length == 0 || (Enum.TryParse<CatalogImportOperation>(value, ignoreCase: true, out var operation) && Enum.IsDefined(operation)) ? null : value;
 
     private static CatalogImportOperation ParseOperation(string value) =>
         Enum.TryParse<CatalogImportOperation>(value, ignoreCase: true, out var operation) ? operation : CatalogImportOperation.Auto;
@@ -444,7 +488,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         || value.Equals("1", StringComparison.OrdinalIgnoreCase);
 
     private static ParsedCodeRow ToCodeRow(Dictionary<string, string> row, int index) => new(
-        index + 1,
+        RowNumber(row, index),
         Get(row, "VariantSku"),
         Get(row, "Code"),
         NullIfEmpty(Get(row, "SerialNumber")),

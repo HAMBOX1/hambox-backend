@@ -10,8 +10,12 @@ They require the `20261129120000_ProductParentSkuAndSortOrder` migration.
   commercial SKU and point at the parent with `ParentSKU`.
 - Export writes that stable code back into both columns; a legacy product without one gets a generated code.
   Option groups and options carry their group key, value, sort order and Arabic label when available.
-- Matching an existing parent uses `ParentSku` first (case-insensitive), then a Guid id fallback, then the legacy
-  category + English name key. Duplicate parent SKUs in one file are invalid.
+- Matching an existing parent uses `ParentSku` first (case-insensitive), then the product id, then the `P-XXXXXXXX`
+  short code our export writes for a product without a SKU. A row with no SKU is matched by category + English name.
+  Duplicate parent SKUs in one file are invalid.
+- A variant row may name a parent of the same file (in any row order) or any existing product. When it updates an existing
+  variant, `ParentSKU` may be blank: the variant stays where it is.
+- A SKU or category slug that belongs to a deleted record is reported (`DeletedSku` / `DeletedSlug`), never renamed or reused.
 - Renaming a parent (or a variant) is an update, not a move. Reparenting requires a different `ParentSKU` or an
   explicit `Move`.
 
@@ -29,6 +33,29 @@ They require the `20261129120000_ProductParentSkuAndSortOrder` migration.
 - Import never auto-deletes products, variants, options or inventory codes absent from the file. Group sheets no
   longer auto-generate Cartesian variants: only rows written as variants are imported.
 
+- `VariantOptions` without `ReplaceOptions` changes only the groups it names.
+- A Products sheet never changes stock, pricing-sheet fields or supplier mappings of an existing product.
+- `ClearFields` accepts `Description`, `AdditionalDescription`, `AdditionalCategories` and `InternalCategories` on a parent,
+  and `Description`, `AdditionalDescription` and `VariantOptions` on a variant. Any other name is an error.
+
+## References and new records
+
+- An unknown category, internal category, option group or parent is reported on its row. It is created only when the admin
+  approves it in the wizard; approved categories are created Inactive.
+- A category created by a Categories sheet is Inactive unless its row says `Active`.
+- A new product is always Draft. An existing product may become Active when, after the whole file is applied, it has an
+  Active variant with a price above zero.
+- `GroupRules` names the option that reveals a conditional group: `Region:Region:Optional:Type=Key`.
+
+## Preview and execution
+
+- Validation and execution call the same planner (`CatalogImportPlanner`) with the same corrections, mode, strategy and row
+  overrides. The report carries a `Fingerprint`; if the catalog changed in between, execution stops and nothing is saved.
+- `Mode` is `Upsert`, `CreateOnly` or `UpdateOnly`.
+- A file with row errors is not imported at all unless the admin approves importing only the valid rows (`AllowPartial`).
+- Row numbers are the Excel row numbers. When rows come from several category tabs they are numbered in one run.
+- The whole import is one transaction, and a job that already completed is not run twice.
+
 ## Explicit operations
 
 `Operation` is per row and overrides the wizard's duplicate strategy:
@@ -41,6 +68,7 @@ They require the `20261129120000_ProductParentSkuAndSortOrder` migration.
 | `Move` | Reparent an existing variant to the row's `ParentSKU`. |
 | `Replace` | Replace the existing variant's options; optional `VariantOptions` may be empty to clear them. |
 | `Skip` | Leave the existing row untouched. |
+| anything else | An error on that row. |
 
 Conflicting selections (for example `Create` against an existing SKU, duplicate parent SKUs, or two variants with
 the same option combination for one product) are rejected as `Invalid` before execution.

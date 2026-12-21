@@ -168,7 +168,7 @@ public sealed class CatalogImportExportTests
     }
 
     [Fact]
-    public async Task Validation_FlagsBadRows_AndPlansNewCategories_BeforeAnythingIsWritten()
+    public async Task Validation_FlagsBadRowsAndUnknownCategories_BeforeAnythingIsWritten()
     {
         var db = TestCatalogDbContextFactory.Create();
         db.Categories.Add(Category.Create("ألعاب", "Games", "games"));
@@ -192,12 +192,13 @@ public sealed class CatalogImportExportTests
         Assert.True(result.IsSuccess, result.IsFailure ? result.Error.Description : null);
         var report = result.Value;
 
-        // Two good products, plus the category the second one refers to that does not exist yet.
-        Assert.Equal(2, report.Rows.Count(r => r.EntityType == "Product" && r.Status == CatalogImportRowStatus.New));
-        Assert.Contains(report.Rows, r => r.EntityType == "Category" && r.Label == "brand-new" && r.Status == CatalogImportRowStatus.New);
+        // One good product. A category that does not exist is reported on its row, never created without the admin's approval.
+        Assert.Equal(1, report.Rows.Count(r => r.EntityType == "Product" && r.Status == CatalogImportRowStatus.New));
+        Assert.DoesNotContain(report.Rows, r => r.EntityType == "Category");
+        Assert.Contains(report.Rows, r => r.Status == CatalogImportRowStatus.Invalid && r.Errors.Any(e => e.Contains("'brand-new' was not found")));
 
         // A blank name and an unparseable price are rejected with a reason, never silently imported.
-        Assert.Equal(2, report.InvalidCount);
+        Assert.Equal(3, report.InvalidCount);
         Assert.Contains(report.Rows, r => r.Status == CatalogImportRowStatus.Invalid && r.Errors.Any(e => e.Contains("NameEn is required")));
         Assert.Contains(report.Rows, r => r.Status == CatalogImportRowStatus.Invalid && r.Errors.Any(e => e.Contains("Price")));
 

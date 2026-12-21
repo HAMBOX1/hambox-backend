@@ -11,4 +11,7 @@ public sealed record ExecuteCatalogImportCommand(
     string? PackagePassword,
     CatalogSkuStrategy SkuStrategy = CatalogSkuStrategy.UseImportedSku,
     IReadOnlyList<CatalogImportCorrection>? Corrections = null,
-    IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null) : IRequest<Result<Guid>>;
+    IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null,
+    bool AllowPartial = false,
+    CatalogImportMode Mode = CatalogImportMode.Upsert,
+    string? ExpectedFingerprint = null) : IRequest<Result<Guid>>;

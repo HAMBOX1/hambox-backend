@@ -17,6 +17,12 @@ internal static class ClientSheetsWriter
     public static readonly string[] ProductHeaders =
         ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "NameAR", "DescriptionAR", "AdditionalDescriptionAR", "VariantOptions", "Operation", "GroupRules", "SortOrder", "ClearFields", "ReplaceOptions"];
 
+    public static readonly string[] OptionGroupHeaders =
+        ["ProductImportKey", "GroupKey", "DisplayName", "DisplayNameAr", "ParentGroupKey", "SortOrder", "IsRequired"];
+
+    public static readonly string[] OptionHeaders =
+        ["ProductImportKey", "GroupKey", "Value", "Label", "LabelAr", "SortOrder"];
+
     public static readonly string[] PricingHeaders =
         ["Product Name", "Currency", "Cost Price", "Normal Price", "Sale Price", "Elite Price", "Normal Margin %", "Sale Margin %", "Elite Margin %", "Sale Start", "Sale End", "SKU"];
 
@@ -85,6 +91,8 @@ internal static class ClientSheetsWriter
         WriteCategories(Header(workbook.Worksheets.Add("Categories"), CategoryHeaders), package);
         var variantNames = WriteProducts(Header(workbook.Worksheets.Add("Products"), ProductHeaders), package);
 
+        WriteOptionSheets(workbook, package);
+
         var pricing = workbook.Worksheets.Add("Pricing");
         PricingHeader(pricing);
         var prices = package.Prices ?? [];
@@ -128,7 +136,7 @@ internal static class ClientSheetsWriter
             var row = i + 2;
             sheet.Cell(row, 1).Value = c.NameEn;
             sheet.Cell(row, 2).Value = c.DescriptionEn ?? string.Empty;
-            sheet.Cell(row, 3).Value = c.Status ?? (c.IsActive ? "Active" : "Inactive");
+            sheet.Cell(row, 3).Value = CatalogImportMatcher.CategoryStatus(c) ?? "Active";
             sheet.Cell(row, 4).Value = "Public";
             sheet.Cell(row, 5).Value = c.ParentSlug ?? string.Empty;
             sheet.Cell(row, 6).Value = string.Join(";", c.FilterGroups ?? []);
@@ -204,7 +212,7 @@ internal static class ClientSheetsWriter
             sheet.Cell(row, 4).Value = product.Status ?? string.Empty;
             sheet.Cell(row, 5).Value = "Parent";
             sheet.Cell(row, 6).Value = parentCode;
-            sheet.Cell(row, 7).Value = string.Join(", ", groups.Select(g => g.Key));
+            sheet.Cell(row, 7).Value = string.Join(", ", groups.Select(g => g.Key).Distinct(StringComparer.OrdinalIgnoreCase));
             sheet.Cell(row, 8).Value = product.AdditionalDescriptionEn ?? string.Empty;
             sheet.Cell(row, 9).Value = Path(product.CategorySlug);
             sheet.Cell(row, 10).Value = string.Join("; ", product.AdditionalCategorySlugs.Select(Path));
@@ -254,6 +262,47 @@ internal static class ClientSheetsWriter
 
         Finish(sheet);
         return variantNames;
+    }
+
+    /// <summary>The display names (English and Arabic) and order of each product's option groups and options, which the Products sheet has no column for.</summary>
+    private static void WriteOptionSheets(XLWorkbook workbook, ParsedCatalogPackage package)
+    {
+        if (package.OptionGroups.Count == 0)
+        {
+            return;
+        }
+
+        var parentCode = package.Products
+            .GroupBy(p => p.ImportKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().ParentSku ?? g.Key, StringComparer.OrdinalIgnoreCase);
+        string Code(string key) => parentCode.GetValueOrDefault(key, key);
+
+        var groups = Header(workbook.Worksheets.Add("Variant Groups"), OptionGroupHeaders);
+        for (var i = 0; i < package.OptionGroups.Count; i++)
+        {
+            var g = package.OptionGroups[i];
+            string[] cells = [Code(g.ProductImportKey), g.Key, g.DisplayName, g.DisplayNameAr ?? string.Empty, g.ParentKey ?? string.Empty, g.SortOrder?.ToString() ?? string.Empty, g.IsRequired ? "True" : "False"];
+            WriteRow(groups, i + 2, cells);
+        }
+
+        var options = Header(workbook.Worksheets.Add("Variant Options"), OptionHeaders);
+        for (var i = 0; i < package.Options.Count; i++)
+        {
+            var o = package.Options[i];
+            string[] cells = [Code(o.ProductImportKey), o.GroupKey, o.Value, o.Label, o.LabelAr ?? string.Empty, o.SortOrder?.ToString() ?? string.Empty];
+            WriteRow(options, i + 2, cells);
+        }
+
+        Finish(groups);
+        Finish(options);
+    }
+
+    private static void WriteRow(IXLWorksheet sheet, int row, string[] cells)
+    {
+        for (var c = 0; c < cells.Length; c++)
+        {
+            sheet.Cell(row, c + 1).Value = cells[c];
+        }
     }
 
     /// <summary>The parent's SKU cell: a product has no SKU of its own (its variants do), so a short stable code stands in.</summary>
@@ -387,7 +436,7 @@ internal static class ClientSheetsWriter
     [
         ("NameEN", "Yes", "Category name in English."),
         ("DescriptionEN / DescriptionAR", "No", "Short text shown on the category page."),
-        ("Status", "No", "Draft, Active or Inactive. Blank means Active. Draft and Inactive categories are hidden from the storefront."),
+        ("Status", "No", "Draft, Active or Inactive. Blank keeps an existing category as it is; a new one starts Inactive. Draft and Inactive categories are hidden from the storefront."),
         ("CategoryType", "No", "Public (shown on the storefront) or Internal (an admin-only grouping, e.g. 'Redeem Code', kept under Internal Categories; never shown to customers). An Internal row only uses its name, description, parent and sort order."),
         ("ParentCategoryKey", "No", "The CategoryKey of the parent category row (or an existing category's slug). Blank for a top-level category."),
         ("FilterGroups", "No", "Filter groups this category adds to the ones it inherits from its parent, separated by ';' (e.g. Price;Region;ProductType)."),
@@ -395,7 +444,7 @@ internal static class ClientSheetsWriter
         ("Slug", "No", "URL name (lower-case letters, digits, dashes). Blank: made from NameEN. An existing slug updates that category."),
         ("NameAR", "No", "Category name in Arabic."),
         ("DescriptionAR", "No", "Arabic description."),
-        ("CategoryKey", "No", "A key of your own that other rows use in ParentCategoryKey. Only needs to be unique inside this file."),
+        ("CategoryKey", "No", "A key of your own that other rows use in ParentCategoryKey. Only needs to be unique inside this file. Our export writes the slug here, so it also finds an existing category when Slug and NameEN are blank."),
         ("SortOrder", "No", "Position among its siblings."),
     ];
 
@@ -404,21 +453,21 @@ internal static class ClientSheetsWriter
         ("SKU", "Yes", "Parent: any code of your own that its variants name in ParentSKU. Variant: the variant's real SKU."),
         ("NameEN / NameAR", "Yes / No", "Parent: the product name. Variant: its name is built from its options, so this is only used to read them when VariantOptions is blank."),
         ("DescriptionEN / DescriptionAR", "No", "Product description (parent rows)."),
-        ("Status", "No", "Draft, Active, Inactive or Archived. An import never publishes a product: an Active parent stays Draft until you publish it."),
+        ("Status", "No", "Draft, Active, Inactive or Archived. Blank leaves it as it is. A new product is always created as Draft. An existing one can be made Active when it has an Active variant with a price."),
         ("RecordType", "Yes", "Parent (the product) or Variant (one sellable option combination)."),
-        ("ParentSKU", "Variants", "The SKU of the parent row this variant belongs to."),
+        ("ParentSKU", "New variants", "The SKU of the parent this variant belongs to: a row of this file (in any order) or an existing product. May stay blank when updating an existing variant."),
         ("VariantGroups", "No", "Parent: the option groups, separated by commas (e.g. Duration, Region)."),
         ("AdditionalDescriptionEN / AR", "No", "Parent: extra text under the description (plan details, restrictions). Variant: text shown with that option (English only)."),
-        ("PrimaryCategory", "Parents", "The category as a path of names, e.g. Xbox > Subscriptions > Game Pass. Missing categories are created."),
+        ("PrimaryCategory", "Parents", "The category as a path of names, e.g. Xbox > Subscriptions > Game Pass. A category that does not exist is reported, and is created only if you approve it. Blank on an existing product leaves its category as it is."),
         ("AdditionalCategories", "No", "More category paths, separated by ';'."),
-        ("InternalCategories", "No", "Internal (admin-only) category names, separated by ';'. Missing ones are created."),
+        ("InternalCategories", "No", "Internal (admin-only) category names, separated by ';'. One that does not exist is reported, and is created only if you approve it. The list replaces the current one; blank leaves it as it is."),
         ("MainImageRef", "No", "Reference to the main image. Images are not imported from a sheet: add them on the product page."),
         ("VariantOptions", "No", "Variant: the option in each group, e.g. Duration=1 Month; Region=US. When blank the options are read from NameEN (Parent - 1 Month - US), which needs exactly one value per group."),
-        ("Operation", "No", "Auto, Create, Update, Move, Replace or Skip. Blank/Auto follows the wizard's duplicate strategy; the others apply that named action only."),
-        ("GroupRules", "No", "Parent: Duration:Duration:Required;Region:Region:Optional:Duration. Marks a group optional/conditional and names its parent group."),
+        ("Operation", "No", "Auto, Create, Update, Move, Replace or Skip; anything else is an error. Blank/Auto follows the wizard's duplicate strategy; the others apply that named action only."),
+        ("GroupRules", "No", "Parent: Duration:Duration:Required;Region:Region:Optional:Duration=1 Month. Marks a group optional, or conditional on the option that reveals it."),
         ("SortOrder", "No", "Display position of a parent or variant. Blank keeps the current value."),
         ("ClearFields", "No", "Semicolon-separated fields to clear explicitly (e.g. Description;AdditionalDescription). Blank cells otherwise preserve existing data."),
-        ("ReplaceOptions", "Variants", "Yes/No. Yes replaces the variant's option set with VariantOptions, removing obsolete assignments; an empty VariantOptions clears them."),
+        ("ReplaceOptions", "Variants", "Yes/No. Yes replaces the variant's option set with VariantOptions, removing obsolete assignments; an empty VariantOptions clears them. Without it only the groups named in VariantOptions change."),
     ];
 
     private static readonly (string, string, string)[] PricingNotes =

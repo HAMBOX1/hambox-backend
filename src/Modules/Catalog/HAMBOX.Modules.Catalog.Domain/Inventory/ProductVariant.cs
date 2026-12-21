@@ -200,8 +200,10 @@ public sealed class ProductVariant : AggregateRoot, IAuditable, ISoftDeletable
 
     public void SetOptions(IEnumerable<Guid> optionIds)
     {
-        _selectedOptions.Clear();
-        foreach (var optionId in optionIds.Distinct())
+        // Kept links stay the same rows: removing and re-adding one would put two instances with the same key in the change tracker.
+        var wanted = optionIds.Distinct().ToList();
+        _selectedOptions.RemoveAll(o => !wanted.Contains(o.OptionId));
+        foreach (var optionId in wanted.Where(id => _selectedOptions.All(o => o.OptionId != id)))
         {
             _selectedOptions.Add(ProductVariantOption.Create(Id, optionId));
         }

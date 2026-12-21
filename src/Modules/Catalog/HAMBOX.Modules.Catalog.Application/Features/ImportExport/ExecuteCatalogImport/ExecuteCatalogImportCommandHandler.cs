@@ -36,7 +36,8 @@ internal sealed class ExecuteCatalogImportCommandHandler(
 
         var payload = new ExecuteCatalogImportJobPayload(
             job.Id, request.Strategy, request.Options, protectedPassword,
-            request.SkuStrategy, request.Corrections, request.RowOverrides);
+            request.SkuStrategy, request.Corrections, request.RowOverrides,
+            request.AllowPartial, request.Mode, request.ExpectedFingerprint);
 
         var backgroundJobId = await jobScheduler.EnqueueAsync(
             CatalogJobTypes.ImportPackage,

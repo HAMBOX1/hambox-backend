@@ -401,7 +401,7 @@ public sealed class ClientSheetsTests
     // ---------- category paths ----------
 
     [Fact]
-    public async Task ACategoryPath_ReusesWhatExists_AndCreatesTheMissingLevels()
+    public async Task ACategoryPath_ReusesWhatExists_AndCreatesTheMissingLevelsOnlyWhenApproved()
     {
         var db = TestCatalogDbContextFactory.Create();
         db.Categories.Add(Category.Create("إكس", "Xbox", "xbox"));
@@ -415,8 +415,14 @@ public sealed class ClientSheetsTests
             ],
         };
 
-        var resolved = await CatalogImportLookupResolver.ResolveAsync(package, db, CancellationToken.None);
+        var untouched = await CatalogImportLookupResolver.ResolveAsync(package, db, CancellationToken.None);
+        Assert.Empty(untouched.Categories);
 
+        CatalogImportCorrection Approve(string path) => new("Product", "CategorySlug", path, path, true);
+        var resolved = await CatalogImportLookupResolver.ResolveAsync(
+            package, db, CancellationToken.None, [Approve("Xbox > Subscriptions > Game Pass"), Approve("Xbox > Subscriptions")]);
+
+        Assert.All(resolved.Categories, c => Assert.False(c.IsActive));
         var subscriptions = resolved.Categories.Single(c => c.NameEn == "Subscriptions");
         Assert.Equal("xbox", subscriptions.ParentSlug);
         var gamePass = resolved.Categories.Single(c => c.NameEn == "Game Pass");

@@ -89,7 +89,10 @@ internal static class CatalogImportExportEndpoints
                 uploadId,
                 body?.PackagePassword,
                 body?.SkuStrategy ?? CatalogSkuStrategy.UseImportedSku,
-                body?.Corrections)))
+                body?.Corrections,
+                body?.Mode ?? CatalogImportMode.Upsert,
+                body?.Strategy ?? CatalogDuplicateStrategy.Update,
+                body?.RowOverrides)))
             .WithName("ValidateCatalogImport")
             .RequirePermission(PermissionConstants.Catalog.Products.Import);
 
@@ -98,7 +101,8 @@ internal static class CatalogImportExportEndpoints
             [FromBody] ExecuteCatalogImportRequest body,
             ISender sender) => await Send(sender, new ExecuteCatalogImportCommand(
                 uploadId, body.Strategy, body.Options, body.PackagePassword,
-                body.SkuStrategy, body.Corrections, body.RowOverrides)))
+                body.SkuStrategy, body.Corrections, body.RowOverrides,
+                body.AllowPartial, body.Mode, body.ExpectedFingerprint)))
             .WithName("ExecuteCatalogImport")
             .RequirePermission(PermissionConstants.Catalog.Products.Import);
 
@@ -168,7 +172,10 @@ internal sealed record ExportCatalogRequest(
 internal sealed record ValidateCatalogImportRequest(
     string? PackagePassword,
     CatalogSkuStrategy SkuStrategy = CatalogSkuStrategy.UseImportedSku,
-    IReadOnlyList<CatalogImportCorrection>? Corrections = null);
+    IReadOnlyList<CatalogImportCorrection>? Corrections = null,
+    CatalogImportMode Mode = CatalogImportMode.Upsert,
+    CatalogDuplicateStrategy Strategy = CatalogDuplicateStrategy.Update,
+    IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null);
 
 internal sealed record ExecuteCatalogImportRequest(
     CatalogDuplicateStrategy Strategy,
@@ -176,4 +183,7 @@ internal sealed record ExecuteCatalogImportRequest(
     string? PackagePassword,
     CatalogSkuStrategy SkuStrategy = CatalogSkuStrategy.UseImportedSku,
     IReadOnlyList<CatalogImportCorrection>? Corrections = null,
-    IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null);
+    IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null,
+    bool AllowPartial = false,
+    CatalogImportMode Mode = CatalogImportMode.Upsert,
+    string? ExpectedFingerprint = null);

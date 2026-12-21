@@ -13,4 +13,7 @@ public sealed record ValidateCatalogImportQuery(
     Guid UploadId,
     string? PackagePassword,
     CatalogSkuStrategy SkuStrategy = CatalogSkuStrategy.UseImportedSku,
-    IReadOnlyList<CatalogImportCorrection>? Corrections = null) : IRequest<Result<CatalogImportValidationReport>>;
+    IReadOnlyList<CatalogImportCorrection>? Corrections = null,
+    CatalogImportMode Mode = CatalogImportMode.Upsert,
+    CatalogDuplicateStrategy Strategy = CatalogDuplicateStrategy.Update,
+    IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null) : IRequest<Result<CatalogImportValidationReport>>;

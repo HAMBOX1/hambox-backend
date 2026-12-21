@@ -1,0 +1,1109 @@
+using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Application.Features.Products;
+using HAMBOX.Modules.Catalog.Domain.Enums;
+using Microsoft.EntityFrameworkCore;
+
+namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
+
+public static partial class CatalogImportMatcher
+{
+    private const int SkuMaxLength = 100;
+    private const int AdditionalDescriptionMaxLength = 4000;
+    private const int OptionKeyMaxLength = 100;
+    private const int OptionLabelMaxLength = 200;
+
+    private static readonly string[] ProductClearFields =
+        ["Description", "AdditionalDescription", "AdditionalCategories", "InternalCategories"];
+
+    private static readonly string[] VariantClearFields = ["Description", "AdditionalDescription", "VariantOptions"];
+
+    private sealed record ExistingProduct(
+        Guid Id, string NameEn, string NameAr, string DescriptionEn, string DescriptionAr,
+        string? AdditionalDescriptionEn, string? AdditionalDescriptionAr, decimal Price, ProductStatus Status,
+        Guid CategoryId, string? ParentSku, int SortOrder, List<Guid> AdditionalCategoryIds, List<Guid> CollectionIds);
+
+    private sealed record ExistingGroup(
+        Guid Id, Guid ProductId, Guid? ParentOptionId, string Key, string DisplayName, string? DisplayNameAr, int SortOrder, bool IsRequired);
+
+    private sealed record ExistingOption(Guid Id, Guid GroupId, string Value, string Label, string? LabelAr, int SortOrder);
+
+    private sealed record ExistingVariant(
+        Guid Id, string Sku, decimal? PriceOverride, decimal? ComparePrice, ProductVariantStatus Status, int LowStockThreshold,
+        Guid ProductId, int SortOrder, string? DescriptionHtml, List<Guid> OptionIds);
+
+    /// <summary>The products already in the database, and how a sheet's row or reference finds one.</summary>
+    private sealed class ProductIndex
+    {
+        public required IReadOnlyDictionary<Guid, ExistingProduct> ById { get; init; }
+        public required CatalogProductLookup Live { get; init; }
+        public required CatalogProductLookup Deleted { get; init; }
+        public required ILookup<(string Slug, string Name), ExistingProduct> ByCategoryAndName { get; init; }
+        public required ILookup<string, ExistingProduct> ByName { get; init; }
+
+        /// <summary>By SKU when the row has one; otherwise by category and name, or by name alone when it is the only one.</summary>
+        public ExistingProduct? Match(ParsedProductRow row)
+        {
+            if (!string.IsNullOrWhiteSpace(row.ParentSku))
+            {
+                return Live.Find(row.ParentSku) is { } id ? ById[id] : null;
+            }
+
+            var name = Fold(row.NameEn);
+            if (!string.IsNullOrWhiteSpace(row.CategorySlug))
+            {
+                return ByCategoryAndName[(Fold(row.CategorySlug), name)].FirstOrDefault();
+            }
+
+            var named = ByName[name].Take(2).ToList();
+            return named.Count == 1 ? named[0] : null;
+        }
+    }
+
+    private static string Fold(string? value) => (value ?? string.Empty).Trim().ToUpperInvariant();
+
+    private static async Task<ProductIndex> LoadProductsAsync(
+        ICatalogDbContext db, IReadOnlyDictionary<Guid, string> categorySlugById, CancellationToken cancellationToken)
+    {
+        var products = await db.Products.AsNoTracking()
+            .Select(p => new ExistingProduct(
+                p.Id, p.NameEn, p.NameAr, p.DescriptionEn, p.DescriptionAr, p.AdditionalDescriptionEn, p.AdditionalDescriptionAr,
+                p.Price, p.Status, p.CategoryId, p.ParentSku, p.SortOrder,
+                p.AdditionalCategories.Select(c => c.CategoryId).ToList(),
+                p.Collections.Select(c => c.CollectionId).ToList()))
+            .ToListAsync(cancellationToken);
+        var deleted = await db.Products.IgnoreQueryFilters().AsNoTracking()
+            .Where(p => p.IsDeleted)
+            .Select(p => new { p.Id, p.ParentSku })
+            .ToListAsync(cancellationToken);
+        return new ProductIndex
+        {
+            ById = products.ToDictionary(p => p.Id),
+            Live = new CatalogProductLookup(products.Select(p => (p.Id, p.ParentSku))),
+            Deleted = new CatalogProductLookup(deleted.Select(p => (p.Id, p.ParentSku))),
+            ByCategoryAndName = products
+                .Where(p => categorySlugById.ContainsKey(p.CategoryId))
+                .ToLookup(p => (Fold(categorySlugById[p.CategoryId]), Fold(p.NameEn))),
+            ByName = products.ToLookup(p => Fold(p.NameEn)),
+        };
+    }
+
+    /// <summary>What the product and variant sections need to know about the rest of the file and the catalog.</summary>
+    private sealed record PlanScope(
+        ICatalogDbContext Db,
+        ProductIndex Products,
+        IReadOnlyDictionary<Guid, string> CategorySlugById,
+        IReadOnlyDictionary<Guid, string> CollectionNameById,
+        Func<string, string?> CategoryProblem,
+        Func<string, bool> CollectionExists,
+        CatalogSkuStrategy SkuStrategy,
+        CatalogImportMode Mode,
+        List<string> Warnings);
+
+    private sealed record ProductSection(
+        List<CatalogImportPlanRow<ParsedProductRow>> Products,
+        List<CatalogImportPlanRow<ParsedOptionGroupRow>> Groups,
+        List<CatalogImportPlanRow<ParsedOptionRow>> Options,
+        List<CatalogImportPlanRow<ParsedVariantRow>> Variants,
+        IReadOnlySet<string> VariantSkus,
+        Func<string, bool> ProductExists);
+
+    private static async Task<ProductSection> PlanProductsAsync(
+        ParsedCatalogPackage package, IReadOnlyList<ParsedProductRow> products, PlanScope scope, CancellationToken cancellationToken)
+    {
+        var db = scope.Db;
+        var index = scope.Products;
+        var existingVariants = await db.ProductVariants.AsNoTracking()
+            .Select(v => new ExistingVariant(
+                v.Id, v.Sku, v.PriceOverride, v.ComparePrice, v.Status, v.LowStockThreshold, v.ProductId, v.SortOrder, v.DescriptionHtml,
+                v.SelectedOptions.Select(o => o.OptionId).ToList()))
+            .ToListAsync(cancellationToken);
+        var variantBySku = existingVariants
+            .GroupBy(v => v.Sku, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var productRows = PlanProductRows(products, scope, variantBySku);
+
+        // Every name a row may call a product by leads to one key: the id of an existing product, or the file's own key for a new one.
+        var fileProducts = new Dictionary<string, (string Key, bool Broken, ParsedProductRow Row)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var planned in productRows)
+        {
+            var entry = (planned.ExistingId?.ToString() ?? $"new:{Fold(planned.Row.ImportKey)}", planned.Status == CatalogImportRowStatus.Invalid, planned.Row);
+            foreach (var name in new[] { planned.Row.ImportKey, planned.Row.ParentSku }.Where(n => !string.IsNullOrWhiteSpace(n)))
+            {
+                fileProducts.TryAdd(name!.Trim(), entry);
+            }
+        }
+
+        string? ProductKey(string? reference)
+        {
+            if (string.IsNullOrWhiteSpace(reference))
+            {
+                return null;
+            }
+
+            if (fileProducts.TryGetValue(reference.Trim(), out var inFile) && (!inFile.Broken || !inFile.Key.StartsWith("new:", StringComparison.Ordinal)))
+            {
+                return inFile.Key;
+            }
+
+            return index.Live.Find(reference)?.ToString();
+        }
+
+        void ProductMissing(string? reference, List<string> errors, List<CatalogImportFieldIssue> issues)
+        {
+            if (reference is not null && fileProducts.TryGetValue(reference.Trim(), out var inFile) && inFile.Broken)
+            {
+                errors.Add($"The row of product '{reference}' has errors.");
+                return;
+            }
+
+            errors.Add(index.Deleted.Find(reference) is not null
+                ? $"Product '{reference}' is deleted. Restore it first, or name another parent."
+                : index.Live.IsAmbiguous(reference)
+                    ? $"'{reference}' matches more than one product. Use its full SKU."
+                    : $"Product '{reference}' was not found.");
+            issues.Add(new("ProductImportKey", reference ?? string.Empty, "UnknownProduct"));
+        }
+
+        // ---------- option groups and options ----------
+        var existingGroups = await db.ProductOptionGroups.AsNoTracking()
+            .Select(g => new ExistingGroup(g.Id, g.ProductId, g.ParentOptionId, g.Key, g.DisplayName, g.DisplayNameAr, g.SortOrder, g.IsRequired))
+            .ToListAsync(cancellationToken);
+        var existingOptions = await db.ProductOptions.AsNoTracking()
+            .Select(o => new ExistingOption(o.Id, o.OptionGroupId, o.Value, o.Label, o.LabelAr, o.SortOrder))
+            .ToListAsync(cancellationToken);
+        var groupById = existingGroups.ToDictionary(g => g.Id);
+        var optionById = existingOptions.ToDictionary(o => o.Id);
+        var optionsByGroup = existingOptions.ToLookup(o => o.GroupId);
+
+        (string Group, string Value) PairOf(Guid optionId) =>
+            optionById.TryGetValue(optionId, out var option) && groupById.TryGetValue(option.GroupId, out var group)
+                ? (Fold(group.Key), Fold(option.Value))
+                : (string.Empty, string.Empty);
+
+        // A conditional group is told apart from a namesake under another option by the option that reveals it.
+        string ParentOf(ExistingGroup group) =>
+            group.ParentOptionId is { } optionId && PairOf(optionId) is { Group.Length: > 0 } pair ? $"{pair.Group}={pair.Value}" : string.Empty;
+
+        var groupsByProduct = existingGroups.ToLookup(g => (g.ProductId.ToString(), Fold(g.Key)));
+        var knownGroups = existingGroups.Select(g => (g.ProductId.ToString(), Fold(g.Key))).ToHashSet();
+        var knownPairs = existingOptions
+            .Where(o => groupById.ContainsKey(o.GroupId))
+            .Select(o => (groupById[o.GroupId].ProductId.ToString(), Fold(groupById[o.GroupId].Key), Fold(o.Value)))
+            .ToHashSet();
+        var requiredRoots = existingGroups
+            .Where(g => g.ParentOptionId is null && g.IsRequired)
+            .GroupBy(g => g.ProductId.ToString())
+            .ToDictionary(g => g.Key, g => g.Select(x => Fold(x.Key)).ToHashSet());
+
+        var variants = package.Variants.Select(v => FillParent(v, variantBySku)).ToList();
+        var optionInput = WithVariantOptions(package.Options, variants);
+        var optionsInFile = optionInput
+            .Select(o => (ProductKey(o.ProductImportKey) ?? string.Empty, Fold(o.GroupKey), Fold(o.Value)))
+            .ToHashSet();
+        var groupsInFile = package.OptionGroups
+            .Select(g => (ProductKey(g.ProductImportKey) ?? string.Empty, Fold(g.Key)))
+            .ToHashSet();
+
+        var groupRows = new List<CatalogImportPlanRow<ParsedOptionGroupRow>>();
+        var seenGroups = new HashSet<(string, string, string)>();
+        foreach (var row in package.OptionGroups)
+        {
+            var errors = new List<string>();
+            var issues = new List<CatalogImportFieldIssue>();
+            var key = ProductKey(row.ProductImportKey);
+            if (key is null)
+            {
+                ProductMissing(row.ProductImportKey, errors, issues);
+            }
+
+            if (string.IsNullOrWhiteSpace(row.Key))
+            {
+                errors.Add("GroupKey is required.");
+            }
+
+            TooLong(errors, "GroupKey", row.Key, OptionKeyMaxLength);
+            TooLong(errors, "DisplayName", row.DisplayName, OptionLabelMaxLength);
+            TooLong(errors, "DisplayNameAr", row.DisplayNameAr, OptionLabelMaxLength);
+
+            var parent = ParsePair(row.ParentKey);
+            var existing = key is null ? [] : groupsByProduct[(key, Fold(row.Key))].ToList();
+            ExistingGroup? match;
+            if (string.IsNullOrWhiteSpace(row.ParentKey))
+            {
+                match = existing.FirstOrDefault(g => g.ParentOptionId is null) ?? (existing.Count == 1 ? existing[0] : null);
+            }
+            else if (parent is { } p)
+            {
+                match = existing.FirstOrDefault(g => ParentOf(g) == $"{Fold(p.Group)}={Fold(p.Value)}");
+                if (key is not null && match is null
+                    && !knownPairs.Contains((key, Fold(p.Group), Fold(p.Value))) && !optionsInFile.Contains((key, Fold(p.Group), Fold(p.Value))))
+                {
+                    errors.Add($"Parent variant group '{row.ParentKey}' was not found.");
+                    issues.Add(new("ParentKey", row.ParentKey, "UnknownVariantGroup"));
+                }
+            }
+            else
+            {
+                // Older sheets name only the parent group, which is enough to recognise a group but not to create one.
+                match = existing.FirstOrDefault(g => ParentOf(g).StartsWith(Fold(row.ParentKey) + "=", StringComparison.Ordinal));
+                if (key is not null && match is null)
+                {
+                    errors.Add(knownGroups.Contains((key, Fold(row.ParentKey))) || groupsInFile.Contains((key, Fold(row.ParentKey)))
+                        ? $"Parent '{row.ParentKey}' must also name the option that reveals this group, e.g. {row.ParentKey}=Value."
+                        : $"Parent variant group '{row.ParentKey}' was not found.");
+                    issues.Add(new("ParentKey", row.ParentKey, "UnknownVariantGroup"));
+                }
+            }
+
+            if (!seenGroups.Add((key ?? Fold(row.ProductImportKey), Fold(row.Key), Fold(row.ParentKey))))
+            {
+                errors.Add($"Variant group '{row.Key}' appears more than once for product '{row.ProductImportKey}'.");
+                issues.Add(new("GroupKey", row.Key, "DuplicateVariantGroup"));
+            }
+
+            if (errors.Count > 0)
+            {
+                groupRows.Add(new(row, CatalogImportRowStatus.Invalid, null, errors, issues));
+                continue;
+            }
+
+            if (row.IsRequired && string.IsNullOrWhiteSpace(row.ParentKey) && match is null)
+            {
+                requiredRoots.TryAdd(key!, []);
+                requiredRoots[key!].Add(Fold(row.Key));
+            }
+
+            var changes = new List<CatalogImportChange>();
+            if (match is not null && !row.IsDerived)
+            {
+                Changed(changes, "DisplayName", match.DisplayName, NullIfBlank(row.DisplayName));
+                Changed(changes, "DisplayNameAr", match.DisplayNameAr, row.DisplayNameAr);
+                Changed(changes, "SortOrder", match.SortOrder.ToString(), row.SortOrder?.ToString());
+                Changed(changes, "IsRequired", match.IsRequired.ToString(), row.IsRequired.ToString());
+            }
+
+            groupRows.Add(new(row, StatusOf(match is not null, changes), match?.Id, [], [], changes));
+        }
+
+        var validGroups = groupRows.Where(g => g.Status != CatalogImportRowStatus.Invalid)
+            .Select(g => (ProductKey(g.Row.ProductImportKey)!, Fold(g.Row.Key)))
+            .Concat(knownGroups)
+            .ToHashSet();
+
+        var optionRows = new List<CatalogImportPlanRow<ParsedOptionRow>>();
+        var seenOptions = new HashSet<(string, string, string)>();
+        var validPairs = new HashSet<(string, string, string)>(knownPairs);
+        foreach (var row in optionInput)
+        {
+            var errors = new List<string>();
+            var issues = new List<CatalogImportFieldIssue>();
+            var key = ProductKey(row.ProductImportKey);
+            if (key is null)
+            {
+                ProductMissing(row.ProductImportKey, errors, issues);
+            }
+            else if (!validGroups.Contains((key, Fold(row.GroupKey))))
+            {
+                errors.Add($"Variant group '{row.GroupKey}' was not found.");
+                issues.Add(new("GroupKey", row.GroupKey, "UnknownVariantGroup"));
+            }
+
+            if (string.IsNullOrWhiteSpace(row.Value))
+            {
+                errors.Add("Value is required.");
+            }
+
+            TooLong(errors, "Value", row.Value, OptionKeyMaxLength);
+            TooLong(errors, "Label", row.Label, OptionLabelMaxLength);
+            TooLong(errors, "LabelAr", row.LabelAr, OptionLabelMaxLength);
+            if (!seenOptions.Add((key ?? Fold(row.ProductImportKey), Fold(row.GroupKey), Fold(row.Value))))
+            {
+                errors.Add($"Variant option '{row.Value}' appears more than once for product '{row.ProductImportKey}'.");
+                issues.Add(new("Value", row.Value, "DuplicateVariantOption"));
+            }
+
+            if (errors.Count > 0)
+            {
+                optionRows.Add(new(row, CatalogImportRowStatus.Invalid, null, errors, issues));
+                continue;
+            }
+
+            validPairs.Add((key!, Fold(row.GroupKey), Fold(row.Value)));
+            var match = groupsByProduct[(key!, Fold(row.GroupKey))]
+                .SelectMany(g => optionsByGroup[g.Id])
+                .FirstOrDefault(o => Fold(o.Value) == Fold(row.Value));
+            var changes = new List<CatalogImportChange>();
+            if (match is not null && !row.IsDerived)
+            {
+                Changed(changes, "Label", match.Label, NullIfBlank(row.Label));
+                Changed(changes, "LabelAr", match.LabelAr, row.LabelAr);
+                Changed(changes, "SortOrder", match.SortOrder.ToString(), row.SortOrder?.ToString());
+            }
+
+            optionRows.Add(new(row, StatusOf(match is not null, changes), match?.Id, [], [], changes));
+        }
+
+        var variantRows = PlanVariantRows(
+            variants, scope, variantBySku, existingVariants, ProductKey, ProductMissing, PairOf, validGroups, validPairs, requiredRoots, fileProducts);
+        CheckActivation(productRows, variantRows, existingVariants, ProductKey, id => index.ById[id].Price);
+
+        return new ProductSection(
+            productRows, groupRows, optionRows, variantRows,
+            variantBySku.Keys.Concat(variantRows.Where(v => v.Status != CatalogImportRowStatus.Invalid && !string.IsNullOrWhiteSpace(v.Row.Sku)).Select(v => v.Row.Sku!))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase),
+            reference => ProductKey(reference) is not null);
+    }
+
+    private static List<CatalogImportPlanRow<ParsedProductRow>> PlanProductRows(
+        IReadOnlyList<ParsedProductRow> rows, PlanScope scope, IReadOnlyDictionary<string, ExistingVariant> variantBySku)
+    {
+        var index = scope.Products;
+        var result = new List<CatalogImportPlanRow<ParsedProductRow>>();
+        var skusInFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var staysDraft = 0;
+        var uncategorized = 0;
+        var lookalikes = new List<string>();
+
+        foreach (var original in rows)
+        {
+            var row = original;
+            var errors = new List<string>();
+            var issues = new List<CatalogImportFieldIssue>();
+            var existing = index.Match(row);
+            var hasSku = !string.IsNullOrWhiteSpace(row.ParentSku);
+
+            InvalidOperation(errors, row.InvalidOperation);
+            if (string.IsNullOrWhiteSpace(row.NameEn) && existing is null)
+            {
+                errors.Add("NameEn is required.");
+            }
+
+            if ((row.NameEn ?? string.Empty).Length > ProductNameMaxLength || (row.NameAr ?? string.Empty).Length > ProductNameMaxLength)
+            {
+                errors.Add($"Product names must be {ProductNameMaxLength} characters or fewer.");
+            }
+
+            TooLong(errors, "SKU", row.ParentSku, SkuMaxLength);
+            TooLong(errors, "AdditionalDescription", row.AdditionalDescriptionEn, AdditionalDescriptionMaxLength);
+            TooLong(errors, "AdditionalDescription (Arabic)", row.AdditionalDescriptionAr, AdditionalDescriptionMaxLength);
+
+            if (row.Price is < 0)
+            {
+                errors.Add("Price must not be negative.");
+            }
+            else if (row.Price > ProductPublishGuard.MaxPrice)
+            {
+                errors.Add($"Price must not exceed {ProductPublishGuard.MaxPrice:N0}.");
+            }
+
+            if (row.StockQuantity < 0)
+            {
+                errors.Add("StockQuantity must not be negative.");
+            }
+            else if (row.StockQuantity > ProductStockMaxQuantity)
+            {
+                errors.Add($"StockQuantity must not exceed {ProductStockMaxQuantity:N0}.");
+            }
+
+            UnknownClearFields(errors, row.ClearFields, ProductClearFields);
+
+            ProductStatus? wanted = null;
+            if (!string.IsNullOrWhiteSpace(row.Status))
+            {
+                if (Enum.TryParse<ProductStatus>(row.Status, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+                {
+                    wanted = parsed;
+                    if (existing is not null && StatusProblem(existing.Status, parsed) is { } problem)
+                    {
+                        errors.Add(problem);
+                    }
+                }
+                else
+                {
+                    errors.Add("Status must be Draft, Active, Inactive or Archived.");
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(row.CategorySlug) && scope.CategoryProblem(row.CategorySlug) is { } categoryProblem)
+            {
+                errors.Add(categoryProblem);
+                issues.Add(new("CategorySlug", row.CategorySlug, "UnknownCategory"));
+            }
+
+            foreach (var slug in row.AdditionalCategorySlugs)
+            {
+                if (scope.CategoryProblem(slug) is { } additionalProblem)
+                {
+                    errors.Add($"Additional category: {additionalProblem}");
+                    issues.Add(new("AdditionalCategorySlugs", slug, "UnknownCategory"));
+                }
+            }
+
+            foreach (var name in row.CollectionNames ?? [])
+            {
+                if (!scope.CollectionExists(name))
+                {
+                    errors.Add($"Collection '{name}' was not found.");
+                    issues.Add(new("CollectionNames", name, "UnknownCollection"));
+                }
+            }
+
+            if (hasSku)
+            {
+                if (!skusInFile.Add(row.ParentSku!))
+                {
+                    errors.Add($"Parent SKU '{row.ParentSku}' appears more than once in the file.");
+                    issues.Add(new("SKU", row.ParentSku!, "DuplicateSku"));
+                }
+
+                if (existing is null && index.Live.IsAmbiguous(row.ParentSku))
+                {
+                    errors.Add($"'{row.ParentSku}' matches more than one product. Use its full SKU.");
+                }
+                else if (existing is null && index.Deleted.Find(row.ParentSku) is not null)
+                {
+                    errors.Add($"SKU '{row.ParentSku}' belongs to a deleted product. Restore that product to update it, or use another SKU.");
+                    issues.Add(new("SKU", row.ParentSku!, "DeletedSku"));
+                }
+                else if (existing is null && variantBySku.ContainsKey(row.ParentSku!))
+                {
+                    errors.Add($"SKU '{row.ParentSku}' belongs to a variant. Set RecordType to Variant to update it.");
+                    issues.Add(new("SKU", row.ParentSku!, "DuplicateSku"));
+                }
+
+                if (row.Operation == CatalogImportOperation.Create && existing is not null)
+                {
+                    errors.Add($"Parent SKU '{row.ParentSku}' already exists; Create was requested, so the row was skipped.");
+                }
+
+                if (row.Operation is CatalogImportOperation.Update or CatalogImportOperation.Move or CatalogImportOperation.Replace && existing is null)
+                {
+                    errors.Add($"Parent SKU '{row.ParentSku}' was not found; {row.Operation} requires an existing parent.");
+                    issues.Add(new("SKU", row.ParentSku!, "UnknownParentSku"));
+                }
+            }
+            else if (existing is null && string.IsNullOrWhiteSpace(row.CategorySlug) && index.ByName[Fold(row.NameEn)].Skip(1).Any())
+            {
+                errors.Add($"More than one product is called '{row.NameEn}'. Add its SKU so the right one is updated.");
+            }
+
+            ModeProblem(errors, scope.Mode, existing is not null, $"Product '{row.ParentSku ?? row.NameEn}'");
+
+            if (errors.Count > 0)
+            {
+                result.Add(new(row, CatalogImportRowStatus.Invalid, existing?.Id, errors, issues));
+                continue;
+            }
+
+            if (existing is null)
+            {
+                if (wanted is ProductStatus.Active or ProductStatus.Inactive)
+                {
+                    staysDraft++;
+                    row = row with { Status = null };
+                }
+
+                if (string.IsNullOrWhiteSpace(row.CategorySlug))
+                {
+                    uncategorized++;
+                    row = row with { CategorySlug = CatalogImportLookupResolver.DefaultCategorySlug };
+                }
+
+                if (index.ByName[Fold(row.NameEn)].FirstOrDefault() is { } lookalike)
+                {
+                    lookalikes.Add($"'{row.NameEn}' ({lookalike.ParentSku ?? CatalogProductLookup.ShortCode(lookalike.Id)})");
+                }
+
+                result.Add(new(row, CatalogImportRowStatus.New, null, [], []));
+                continue;
+            }
+
+            if (row.Operation == CatalogImportOperation.Skip)
+            {
+                result.Add(new(row, CatalogImportRowStatus.Skip, existing.Id, [], [], []));
+                continue;
+            }
+
+            var changes = ProductChanges(row, existing, scope);
+            result.Add(new(row, StatusOf(true, changes), existing.Id, [], [], changes));
+        }
+
+        if (staysDraft > 0)
+        {
+            scope.Warnings.Add($"{staysDraft} new product(s) ask for another status but are created as Draft: publish them after checking them.");
+        }
+
+        if (uncategorized > 0)
+        {
+            scope.Warnings.Add($"{uncategorized} new product(s) have no PrimaryCategory and go under Uncategorized.");
+        }
+
+        if (lookalikes.Count > 0)
+        {
+            scope.Warnings.Add(
+                $"{lookalikes.Count} new product(s) have the name of an existing one, so they may be duplicates: {string.Join(", ", lookalikes.Take(5))}{(lookalikes.Count > 5 ? "…" : ".")}");
+        }
+
+        return result;
+    }
+
+    private static List<CatalogImportChange> ProductChanges(ParsedProductRow row, ExistingProduct existing, PlanScope scope)
+    {
+        var changes = new List<CatalogImportChange>();
+        Changed(changes, "NameEn", existing.NameEn, NullIfBlank(row.NameEn));
+        Changed(changes, "NameAr", existing.NameAr, row.NameAr);
+        Changed(changes, "DescriptionEn", existing.DescriptionEn, row.DescriptionEn);
+        Changed(changes, "DescriptionAr", existing.DescriptionAr, row.DescriptionAr);
+        Changed(changes, "AdditionalDescriptionEn", existing.AdditionalDescriptionEn, row.AdditionalDescriptionEn);
+        Changed(changes, "AdditionalDescriptionAr", existing.AdditionalDescriptionAr, row.AdditionalDescriptionAr);
+        if (row.Price is { } price && price != existing.Price)
+        {
+            changes.Add(new("Price", existing.Price.ToString(), price.ToString()));
+        }
+
+        var oldCategory = scope.CategorySlugById.GetValueOrDefault(existing.CategoryId);
+        if (!string.IsNullOrWhiteSpace(row.CategorySlug) && !string.Equals(oldCategory, row.CategorySlug, StringComparison.OrdinalIgnoreCase))
+        {
+            changes.Add(new("Category", oldCategory, row.CategorySlug));
+        }
+
+        // The primary category is never repeated among the additional ones, whichever of the two the sheet changes.
+        var primary = string.IsNullOrWhiteSpace(row.CategorySlug) ? oldCategory : row.CategorySlug;
+        ListChanged(
+            changes, "AdditionalCategories",
+            existing.AdditionalCategoryIds.Select(id => scope.CategorySlugById.GetValueOrDefault(id, id.ToString())),
+            row.AdditionalCategorySlugs.Where(s => !string.Equals(s, primary, StringComparison.OrdinalIgnoreCase)).ToList(),
+            row.AdditionalCategorySlugs.Count > 0,
+            CatalogImportText.Names(row.ClearFields, "AdditionalCategories"));
+        ListChanged(
+            changes, "InternalCategories",
+            existing.CollectionIds.Select(id => scope.CollectionNameById.GetValueOrDefault(id, id.ToString())),
+            row.CollectionNames ?? [],
+            row.CollectionNames is { Count: > 0 },
+            CatalogImportText.Names(row.ClearFields, "InternalCategories"));
+
+        Changed(changes, "Status", existing.Status.ToString(), row.Status, ignoreCase: true);
+        Changed(changes, "SortOrder", existing.SortOrder.ToString(), row.SortOrder?.ToString());
+        if (CatalogImportText.Names(row.ClearFields, "Description") && (existing.DescriptionEn.Length > 0 || existing.DescriptionAr.Length > 0))
+        {
+            changes.Add(new("Description", existing.DescriptionEn, null));
+        }
+
+        if (CatalogImportText.Names(row.ClearFields, "AdditionalDescription")
+            && (existing.AdditionalDescriptionEn is not null || existing.AdditionalDescriptionAr is not null))
+        {
+            changes.Add(new("AdditionalDescription", existing.AdditionalDescriptionEn, null));
+        }
+
+        return changes;
+    }
+
+    private static List<CatalogImportPlanRow<ParsedVariantRow>> PlanVariantRows(
+        IReadOnlyList<ParsedVariantRow> rows,
+        PlanScope scope,
+        IReadOnlyDictionary<string, ExistingVariant> variantBySku,
+        IReadOnlyList<ExistingVariant> existingVariants,
+        Func<string?, string?> productKey,
+        Action<string?, List<string>, List<CatalogImportFieldIssue>> productMissing,
+        Func<Guid, (string Group, string Value)> pairOf,
+        IReadOnlySet<(string, string)> validGroups,
+        IReadOnlySet<(string, string, string)> validPairs,
+        IReadOnlyDictionary<string, HashSet<string>> requiredRoots,
+        IReadOnlyDictionary<string, (string Key, bool Broken, ParsedProductRow Row)> fileProducts)
+    {
+        var index = scope.Products;
+        var result = new List<CatalogImportPlanRow<ParsedVariantRow>>();
+        var skusInFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var combinations = new List<(int Row, string Product, string Combination, bool Checked)>();
+        var leaving = new HashSet<Guid>();
+        var membershipLinks = 0;
+        var staysDraft = 0;
+
+        foreach (var original in rows)
+        {
+            var row = original;
+            var errors = new List<string>();
+            var issues = new List<CatalogImportFieldIssue>();
+            var hasSku = !string.IsNullOrWhiteSpace(row.Sku);
+            var existing = hasSku && scope.SkuStrategy != CatalogSkuStrategy.AutoGenerate ? variantBySku.GetValueOrDefault(row.Sku!) : null;
+
+            InvalidOperation(errors, row.InvalidOperation);
+            if (!hasSku && scope.SkuStrategy == CatalogSkuStrategy.UseImportedSku)
+            {
+                errors.Add("Sku is required.");
+            }
+
+            TooLong(errors, "SKU", row.Sku, SkuMaxLength);
+            if (hasSku && !skusInFile.Add(row.Sku!))
+            {
+                errors.Add($"Variant SKU '{row.Sku}' appears more than once in the file.");
+                issues.Add(new("Sku", row.Sku!, "DuplicateSku"));
+            }
+
+            if (existing is null && hasSku && index.Live.Find(row.Sku) is not null)
+            {
+                errors.Add($"SKU '{row.Sku}' belongs to a product. Set RecordType to Parent to update it.");
+                issues.Add(new("Sku", row.Sku!, "DuplicateSku"));
+            }
+
+            var target = productKey(row.ProductImportKey);
+            var orphaned = existing is not null && !index.ById.ContainsKey(existing.ProductId);
+            if (orphaned && (target is null || row.Operation != CatalogImportOperation.Move))
+            {
+                errors.Add(
+                    $"SKU '{row.Sku}' belongs to a variant of a deleted product. Restore that product, or set Operation to Move to place the variant under the ParentSKU of this row.");
+                issues.Add(new("Sku", row.Sku!, "DeletedSku"));
+            }
+            else if (string.IsNullOrWhiteSpace(row.ProductImportKey))
+            {
+                errors.Add("ParentSKU is required for a new variant.");
+            }
+            else if (target is null)
+            {
+                productMissing(row.ProductImportKey, errors, issues);
+            }
+
+            var moving = existing is not null && target is not null && target != existing.ProductId.ToString();
+            if (moving && row.Operation == CatalogImportOperation.Update)
+            {
+                errors.Add($"Variant '{row.Sku}' belongs to another parent. Set Operation to Move to move it.");
+            }
+
+            if (row.PriceOverride is < 0)
+            {
+                errors.Add("PriceOverride must not be negative.");
+            }
+
+            if (row.ComparePrice is < 0)
+            {
+                errors.Add("ComparePrice must not be negative.");
+            }
+
+            if (row.PriceOverride > ProductPublishGuard.MaxPrice || row.ComparePrice > ProductPublishGuard.MaxPrice)
+            {
+                errors.Add($"Prices must not exceed {ProductPublishGuard.MaxPrice:N0}.");
+            }
+
+            if (row.LowStockThreshold < 0)
+            {
+                errors.Add("LowStockThreshold must not be negative.");
+            }
+
+            UnknownClearFields(errors, row.ClearFields, VariantClearFields);
+
+            if (row.Operation == CatalogImportOperation.Create && existing is not null)
+            {
+                errors.Add($"Variant SKU '{row.Sku}' already exists; Create was requested, so the row was skipped.");
+            }
+
+            if (row.Operation is CatalogImportOperation.Update or CatalogImportOperation.Move or CatalogImportOperation.Replace or CatalogImportOperation.Skip && existing is null)
+            {
+                errors.Add($"Variant SKU '{row.Sku}' was not found; {row.Operation} requires an existing variant.");
+            }
+
+            ModeProblem(errors, scope.Mode, existing is not null, $"Variant '{row.Sku}'");
+
+            // ---------- the options the variant ends up with ----------
+            var picked = PickedOptions(row, target, validPairs, errors, issues);
+            var current = existing?.OptionIds.Select(pairOf).Where(p => p.Group.Length > 0).Distinct().ToList() ?? [];
+            var clearing = CatalogImportText.Names(row.ClearFields, "VariantOptions");
+            var replacing = clearing || row.ReplaceOptions || row.Operation == CatalogImportOperation.Replace;
+            List<(string Group, string Value)> final;
+            if (existing is null || replacing || (moving && picked.Count > 0))
+            {
+                final = picked;
+            }
+            else if (moving)
+            {
+                final = current.Where(p => validGroups.Contains((target!, p.Group))).ToList();
+                if (final.Count < current.Count && validGroups.Any(g => g.Item1 == target))
+                {
+                    errors.Add("VariantOptions is required: the new parent does not have the same option groups.");
+                }
+            }
+            else
+            {
+                final = current.Where(c => picked.All(p => p.Group != c.Group)).Concat(picked).ToList();
+            }
+
+            var optionsChanged = existing is null || moving || !final.ToHashSet().SetEquals(current);
+            if (optionsChanged && final.Count > 0 && target is not null && requiredRoots.TryGetValue(target, out var required)
+                && required.Where(g => final.All(p => p.Group != g)).ToList() is { Count: > 0 } missing && errors.Count == 0)
+            {
+                errors.Add($"VariantOptions must give a value for: {string.Join(", ", missing.Select(m => m.ToLowerInvariant()))}.");
+            }
+
+            // ---------- status ----------
+            var fileProduct = row.ProductImportKey is { Length: > 0 } reference && fileProducts.TryGetValue(reference.Trim(), out var inFile) ? inFile.Row : null;
+            var targetPrice = fileProduct?.Price ?? (Guid.TryParse(target, out var targetId) ? index.ById.GetValueOrDefault(targetId)?.Price : null);
+            var ownPrice = row.PriceOverride ?? existing?.PriceOverride
+                ?? (moving ? index.ById.GetValueOrDefault(existing!.ProductId)?.Price : null) ?? targetPrice;
+            if (!string.IsNullOrWhiteSpace(row.Status))
+            {
+                if (!Enum.TryParse<ProductVariantStatus>(row.Status, ignoreCase: true, out var wanted) || !Enum.IsDefined(wanted))
+                {
+                    errors.Add("Status must be Draft, Active, Inactive or Archived.");
+                }
+                else if (existing is null)
+                {
+                    if (wanted == ProductVariantStatus.Active && ownPrice is not > 0)
+                    {
+                        staysDraft++;
+                        row = row with { Status = null };
+                    }
+                }
+                else if (VariantStatusProblem(existing.Status, wanted, ownPrice) is { } problem)
+                {
+                    errors.Add(problem);
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                result.Add(new(row, CatalogImportRowStatus.Invalid, existing?.Id, errors, issues));
+                continue;
+            }
+
+            membershipLinks += row.MembershipPlanId is not null && existing is null ? 1 : 0;
+            if (row.Operation == CatalogImportOperation.Skip)
+            {
+                result.Add(new(row, CatalogImportRowStatus.Skip, existing!.Id, [], [], []));
+                continue;
+            }
+
+            if (final.Count == 0 && optionsChanged)
+            {
+                scope.Warnings.Add($"Variant '{row.Sku}': no selected options; the row was imported without variant options.");
+            }
+
+            var archived = (row.Status ?? existing?.Status.ToString())?.Equals("Archived", StringComparison.OrdinalIgnoreCase) == true;
+            if (!archived)
+            {
+                combinations.Add((result.Count, target!, Combination(final), optionsChanged));
+            }
+
+            if (existing is null)
+            {
+                result.Add(new(row, CatalogImportRowStatus.New, null, [], []));
+                continue;
+            }
+
+            leaving.Add(existing.Id);
+            var changes = new List<CatalogImportChange>();
+            if (moving)
+            {
+                var from = index.ById.GetValueOrDefault(existing.ProductId);
+                var to = Guid.TryParse(target, out var toId) ? index.ById.GetValueOrDefault(toId) : null;
+                changes.Add(new("ParentSku", from?.ParentSku ?? from?.NameEn, to?.ParentSku ?? fileProduct?.ParentSku ?? row.ProductImportKey));
+            }
+
+            if (row.PriceOverride is { } price && existing.PriceOverride != price)
+            {
+                changes.Add(new("PriceOverride", existing.PriceOverride?.ToString(), price.ToString()));
+            }
+
+            if (row.ComparePrice is { } compare && existing.ComparePrice != compare)
+            {
+                changes.Add(new("ComparePrice", existing.ComparePrice?.ToString(), compare.ToString()));
+            }
+
+            Changed(changes, "Status", existing.Status.ToString(), row.Status, ignoreCase: true);
+            Changed(changes, "SortOrder", existing.SortOrder.ToString(), row.SortOrder?.ToString());
+            Changed(changes, "LowStockThreshold", existing.LowStockThreshold.ToString(), row.LowStockThreshold?.ToString());
+            if (row.Description is { } description && !CatalogImportText.SameHtml(existing.DescriptionHtml, description))
+            {
+                changes.Add(new("Description", existing.DescriptionHtml, description));
+            }
+
+            if (CatalogImportText.Names(row.ClearFields, "Description", "AdditionalDescription") && existing.DescriptionHtml is not null)
+            {
+                changes.Add(new("Description", existing.DescriptionHtml, null));
+            }
+
+            if (!final.ToHashSet().SetEquals(current) || row.Operation == CatalogImportOperation.Replace)
+            {
+                changes.Add(new("Options", OptionsText(current), OptionsText(final)));
+            }
+
+            var status = moving ? CatalogImportRowStatus.Move
+                : row.Operation == CatalogImportOperation.Replace || (replacing && changes.Any(c => c.Field == "Options")) ? CatalogImportRowStatus.Replace
+                : StatusOf(true, changes);
+            result.Add(new(row, status, existing.Id, [], [new CatalogImportFieldIssue("Sku", row.Sku!, "DuplicateSku")], changes));
+        }
+
+        // ---------- two sellable variants of one product may not offer the same choice, whichever order the rows come in ----------
+        var owners = existingVariants
+            .Where(v => !leaving.Contains(v.Id) && v.Status != ProductVariantStatus.Archived)
+            .GroupBy(v => (v.ProductId.ToString(), Combination(v.OptionIds.Select(pairOf).Where(p => p.Group.Length > 0).Distinct())))
+            .ToDictionary(g => g.Key, g => g.First().Sku);
+        foreach (var (_, product, combination, _) in combinations.Where(c => !c.Checked))
+        {
+            owners.TryAdd((product, combination), "another row of this file");
+        }
+
+        foreach (var (row, product, combination, _) in combinations.Where(c => c.Checked))
+        {
+            var planned = result[row];
+            if (owners.TryAdd((product, combination), planned.Row.Sku ?? "another row of this file"))
+            {
+                continue;
+            }
+
+            result[row] = planned with
+            {
+                Status = CatalogImportRowStatus.Invalid,
+                Errors = [$"Duplicate variant combination for product '{planned.Row.ProductImportKey}': '{owners[(product, combination)]}' already uses it."],
+            };
+        }
+
+        if (membershipLinks > 0)
+        {
+            scope.Warnings.Add($"{membershipLinks} variant(s): membership plan link was not migrated — reassign it manually.");
+        }
+
+        if (staysDraft > 0)
+        {
+            scope.Warnings.Add($"{staysDraft} new variant(s) ask to be Active but have no price yet, so they are created as Draft.");
+        }
+
+        var ignored = rows.Where(r => r.IgnoredFields is { Count: > 0 }).ToList();
+        if (ignored.Count > 0)
+        {
+            scope.Warnings.Add(
+                $"{ignored.Count} variant row(s) fill columns that only apply to the parent and are not saved: {string.Join(", ", ignored.SelectMany(r => r.IgnoredFields!).Distinct())}.");
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// A row may ask for an existing product to go live. It is refused when no Active variant with a price would be there to
+    /// buy once the whole file is applied; the file never activates variants it does not list.
+    /// </summary>
+    private static void CheckActivation(
+        List<CatalogImportPlanRow<ParsedProductRow>> products,
+        IReadOnlyList<CatalogImportPlanRow<ParsedVariantRow>> variants,
+        IReadOnlyList<ExistingVariant> existingVariants,
+        Func<string?, string?> productKey,
+        Func<Guid, decimal> basePrice)
+    {
+        var asked = products
+            .Select((row, position) => (row, position))
+            .Where(x => x.row.ExistingId is not null && x.row.Changes?.Any(c => c.Field == "Status" && Fold(c.After) == "ACTIVE") == true)
+            .ToList();
+        if (asked.Count == 0)
+        {
+            return;
+        }
+
+        var planned = variants.Where(v => v.Status != CatalogImportRowStatus.Invalid).ToList();
+        var inFile = planned.Where(v => v.ExistingId is not null).ToDictionary(v => v.ExistingId!.Value);
+        var sellable = new Dictionary<string, bool>();
+        foreach (var variant in existingVariants)
+        {
+            var change = inFile.GetValueOrDefault(variant.Id)?.Row;
+            Add(change is null ? variant.ProductId.ToString() : productKey(change.ProductImportKey)!, change?.Status ?? variant.Status.ToString(), change?.PriceOverride ?? variant.PriceOverride);
+        }
+
+        foreach (var row in planned.Where(v => v.ExistingId is null).Select(v => v.Row))
+        {
+            Add(productKey(row.ProductImportKey)!, row.Status, row.PriceOverride);
+        }
+
+        foreach (var (row, position) in asked)
+        {
+            var id = row.ExistingId!.Value.ToString();
+            // sellable: missing = no Active variant; false = Active ones rely on the product's own price
+            if (!sellable.TryGetValue(id, out var priced) || (!priced && PriceAfter(row) <= 0))
+            {
+                products[position] = row with
+                {
+                    Status = CatalogImportRowStatus.Invalid,
+                    Errors = ["The product can't be made Active: it needs at least one Active variant with a price above zero. Add its variant rows with Status Active, or set their prices first."],
+                };
+            }
+        }
+
+        return;
+
+        void Add(string product, string? status, decimal? price)
+        {
+            if (Fold(status) == "ACTIVE")
+            {
+                sellable[product] = sellable.GetValueOrDefault(product) || price > 0;
+            }
+        }
+
+        decimal PriceAfter(CatalogImportPlanRow<ParsedProductRow> row) => row.Row.Price ?? basePrice(row.ExistingId!.Value);
+    }
+
+    // ---------- small rules ----------
+
+    private static string? StatusProblem(ProductStatus from, ProductStatus to) => (from, to) switch
+    {
+        _ when from == to => null,
+        (ProductStatus.Archived, not ProductStatus.Draft) => $"An archived product must go back to Draft before it can be {to}.",
+        (not ProductStatus.Archived, ProductStatus.Draft) => $"An {from} product can't go back to Draft. Use Inactive or Archived.",
+        (ProductStatus.Draft, ProductStatus.Inactive) => "A Draft product is already hidden: it can become Active or Archived, not Inactive.",
+        _ => null,
+    };
+
+    private static string? VariantStatusProblem(ProductVariantStatus from, ProductVariantStatus to, decimal? price) => (from, to) switch
+    {
+        _ when from == to => null,
+        (_, ProductVariantStatus.Draft) => $"An {from} variant can't go back to Draft. Use Inactive or Archived.",
+        (ProductVariantStatus.Archived, ProductVariantStatus.Inactive) => "An archived variant must be made Active before it can be Inactive.",
+        (_, ProductVariantStatus.Active) when price is not > 0 => "The variant can't be made Active without a price above zero.",
+        _ => null,
+    };
+
+    /// <summary>A row for an existing variant may leave ParentSKU blank: it stays where it is.</summary>
+    private static ParsedVariantRow FillParent(ParsedVariantRow row, IReadOnlyDictionary<string, ExistingVariant> variantBySku) =>
+        string.IsNullOrWhiteSpace(row.ProductImportKey) && row.Sku is { Length: > 0 } sku && variantBySku.TryGetValue(sku, out var existing)
+            ? row with { ProductImportKey = existing.ProductId.ToString() }
+            : row;
+
+    /// <summary>The file's option rows plus one for every choice a variant row names that has none.</summary>
+    private static List<ParsedOptionRow> WithVariantOptions(IReadOnlyList<ParsedOptionRow> options, IReadOnlyList<ParsedVariantRow> variants)
+    {
+        var result = options.Where(o => !(o.IsDerived && string.IsNullOrWhiteSpace(o.ProductImportKey))).ToList();
+        var seen = result.Select(o => (Fold(o.ProductImportKey), Fold(o.GroupKey), Fold(o.Value))).ToHashSet();
+        foreach (var variant in variants.Where(v => !string.IsNullOrWhiteSpace(v.ProductImportKey)))
+        {
+            foreach (var pair in variant.SelectedOptionPairs ?? [])
+            {
+                if (seen.Add((Fold(variant.ProductImportKey), Fold(pair.Key), Fold(pair.Value))))
+                {
+                    result.Add(new ParsedOptionRow(variant.ProductImportKey, pair.Key, pair.Value, pair.Value, result.Count, variant.RowNumber, null, true));
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static List<(string Group, string Value)> PickedOptions(
+        ParsedVariantRow row, string? target, IReadOnlySet<(string, string, string)> validPairs, List<string> errors, List<CatalogImportFieldIssue> issues)
+    {
+        var picked = new List<(string Group, string Value)>();
+        if (row.SelectedOptionPairs is { Count: > 0 } pairs)
+        {
+            foreach (var pair in pairs)
+            {
+                var choice = (Fold(pair.Key), Fold(pair.Value));
+                if (target is not null && !validPairs.Contains((target, choice.Item1, choice.Item2)))
+                {
+                    errors.Add($"Variant option '{pair.Key}={pair.Value}' was not found.");
+                    issues.Add(new("SelectedOptionPairs", $"{pair.Key}={pair.Value}", "UnknownVariantOption"));
+                }
+                else if (picked.Any(p => p.Group == choice.Item1 && p != choice))
+                {
+                    errors.Add($"VariantOptions gives '{pair.Key}' more than one value.");
+                }
+
+                picked.Add(choice);
+            }
+
+            return picked.Distinct().ToList();
+        }
+
+        // The older layout lists bare values: each must belong to exactly one group of the product.
+        foreach (var value in row.SelectedOptionValues)
+        {
+            var groups = target is null ? [] : validPairs.Where(p => p.Item1 == target && p.Item3 == Fold(value)).Take(2).ToList();
+            if (groups.Count == 1)
+            {
+                picked.Add((groups[0].Item2, groups[0].Item3));
+                continue;
+            }
+
+            if (target is not null)
+            {
+                errors.Add(groups.Count == 0
+                    ? $"Variant option '{value}' was not found."
+                    : $"Variant option '{value}' is in more than one group. Use SelectedOptionPairs (Group=Value).");
+                issues.Add(new("SelectedOptionValues", value, "UnknownVariantOption"));
+            }
+        }
+
+        return picked.Distinct().ToList();
+    }
+
+    public static (string Group, string Value)? ParsePair(string? text)
+    {
+        var parts = (text ?? string.Empty).Split('=', 2, StringSplitOptions.TrimEntries);
+        return parts.Length == 2 && parts[0].Length > 0 && parts[1].Length > 0 ? (parts[0], parts[1]) : null;
+    }
+
+    private static string Combination(IEnumerable<(string Group, string Value)> pairs) =>
+        string.Join('|', pairs.Select(p => $"{p.Group}={p.Value}").Order(StringComparer.Ordinal));
+
+    private static string OptionsText(IEnumerable<(string Group, string Value)> pairs) =>
+        string.Join("; ", pairs.Select(p => $"{p.Group}={p.Value}".ToLowerInvariant()).Order(StringComparer.Ordinal));
+
+    private static CatalogImportRowStatus StatusOf(bool exists, IReadOnlyCollection<CatalogImportChange> changes) =>
+        !exists ? CatalogImportRowStatus.New : changes.Count > 0 ? CatalogImportRowStatus.Updated : CatalogImportRowStatus.Duplicate;
+
+    /// <summary>A blank sheet value means "leave it", so it is never a change.</summary>
+    private static void Changed(List<CatalogImportChange> changes, string field, string? before, string? after, bool ignoreCase = false)
+    {
+        if (string.IsNullOrWhiteSpace(after)
+            || CatalogImportText.Same(before, after)
+            || (ignoreCase && string.Equals(before, after.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        changes.Add(new(field, before, after));
+    }
+
+    private static void ListChanged(
+        List<CatalogImportChange> changes, string field, IEnumerable<string> before, IReadOnlyList<string> after, bool given, bool clear)
+    {
+        var old = before.Order(StringComparer.OrdinalIgnoreCase).ToList();
+        var wanted = given ? after : [];
+        if ((given || clear) && !old.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(wanted))
+        {
+            changes.Add(new(field, string.Join("; ", old), string.Join("; ", wanted)));
+        }
+    }
+
+    private static void TooLong(List<string> errors, string field, string? value, int max)
+    {
+        if (value?.Trim().Length > max)
+        {
+            errors.Add($"{field} must be {max:N0} characters or fewer.");
+        }
+    }
+
+    private static void InvalidOperation(List<string> errors, string? text)
+    {
+        if (text is not null)
+        {
+            errors.Add($"Operation '{text}' is not one of {string.Join(", ", Enum.GetNames<CatalogImportOperation>())}.");
+        }
+    }
+
+    private static void UnknownClearFields(List<string> errors, IReadOnlyList<string>? fields, string[] known)
+    {
+        foreach (var field in (fields ?? []).Where(f => !known.Contains(f.Trim(), StringComparer.OrdinalIgnoreCase)))
+        {
+            errors.Add($"ClearFields: '{field}' can't be cleared here. Use {string.Join(", ", known)}.");
+        }
+    }
+
+    private static void ModeProblem(List<string> errors, CatalogImportMode mode, bool exists, string what)
+    {
+        if (mode == CatalogImportMode.UpdateOnly && !exists)
+        {
+            errors.Add($"{what} does not exist, and this import only updates existing records.");
+        }
+        else if (mode == CatalogImportMode.CreateOnly && exists)
+        {
+            errors.Add($"{what} already exists, and this import only creates new records.");
+        }
+    }
+
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+}

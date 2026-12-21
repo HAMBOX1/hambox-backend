@@ -1,0 +1,80 @@
+using System.Security.Cryptography;
+using System.Text;
+using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Domain.Enums;
+
+namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
+
+/// <summary>
+/// The one path from a parsed file to the plan. Validation reports this plan and the import job applies it, so corrections,
+/// references, operation modes and duplicate handling can never differ between the preview and the run.
+/// </summary>
+public static class CatalogImportPlanner
+{
+    public static async Task<CatalogImportPlan> PlanAsync(
+        ParsedCatalogPackage package,
+        ICatalogDbContext db,
+        CatalogSkuStrategy skuStrategy,
+        CatalogImportMode mode,
+        CatalogDuplicateStrategy strategy,
+        IReadOnlyList<CatalogImportCorrection>? corrections,
+        IReadOnlyList<CatalogImportRowOverride>? rowOverrides,
+        CancellationToken cancellationToken)
+    {
+        package = CatalogImportCorrectionApplier.Apply(package, corrections);
+        package = await CatalogImportLookupResolver.ResolveAsync(package, db, cancellationToken, corrections);
+        var plan = await CatalogImportMatcher.BuildPlanAsync(package, db, skuStrategy, cancellationToken, mode);
+        return ApplyStrategy(plan, strategy, rowOverrides ?? []);
+    }
+
+    /// <summary>A short stamp of everything the plan would do. Different stamps mean the catalog, or the choices made, changed in between.</summary>
+    public static string Fingerprint(CatalogImportValidationReport report)
+    {
+        var text = new StringBuilder();
+        foreach (var row in report.Rows)
+        {
+            text.Append(row.EntityType).Append('|').Append(row.RowNumber).Append('|').Append(row.Label).Append('|').Append(row.Status);
+            foreach (var change in row.Changes ?? [])
+            {
+                text.Append('|').Append(change.Field).Append('=').Append(change.Before).Append('>').Append(change.After);
+            }
+
+            text.Append('\n');
+        }
+
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
+    }
+
+    private static CatalogImportPlan ApplyStrategy(
+        CatalogImportPlan plan, CatalogDuplicateStrategy strategy, IReadOnlyList<CatalogImportRowOverride> overrides)
+    {
+        var byRow = overrides
+            .GroupBy(o => (o.EntityType, o.RowNumber))
+            .ToDictionary(g => g.Key, g => g.Last().Strategy);
+
+        IReadOnlyList<CatalogImportPlanRow<TRow>> Decide<TRow>(
+            string entityType, IReadOnlyList<CatalogImportPlanRow<TRow>> rows, Func<TRow, int> rowNumber, Func<TRow, bool> isExplicit) =>
+            rows.Select(row =>
+            {
+                if (row.ExistingId is null || row.Status is CatalogImportRowStatus.Invalid or CatalogImportRowStatus.Skip || isExplicit(row.Row))
+                {
+                    return row; // new, refused, or the row itself names its operation
+                }
+
+                return byRow.GetValueOrDefault((entityType, rowNumber(row.Row)), strategy) switch
+                {
+                    CatalogDuplicateStrategy.Skip => row with { Status = CatalogImportRowStatus.Skip },
+                    CatalogDuplicateStrategy.Rename => row with { Status = CatalogImportRowStatus.New, Changes = [] },
+                    _ => row,
+                };
+            }).ToList();
+
+        return plan with
+        {
+            Categories = Decide("Category", plan.Categories, r => r.RowNumber, _ => false),
+            Collections = Decide("Collection", plan.Collections, r => r.RowNumber, _ => false),
+            Products = Decide("Product", plan.Products, r => r.RowNumber, r => r.Operation != CatalogImportOperation.Auto),
+            Variants = Decide("Variant", plan.Variants, r => r.RowNumber, r => r.Operation != CatalogImportOperation.Auto),
+        };
+    }
+}

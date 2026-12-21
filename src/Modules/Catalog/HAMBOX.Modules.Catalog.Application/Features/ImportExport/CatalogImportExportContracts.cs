@@ -44,16 +44,17 @@ public sealed record CatalogExportScope(
 /// groups this category adds to the ones it inherits from its parent; <see cref="ExcludedFilterGroups"/> are inherited ones it drops.
 /// </summary>
 public sealed record ParsedCategoryRow(
-    int RowNumber, string Slug, string NameEn, string? NameAr, string? ParentSlug, bool IsActive, int SortOrder,
+    int RowNumber, string Slug, string NameEn, string? NameAr, string? ParentSlug, bool? IsActive, int? SortOrder,
     string? Status = null, string? DescriptionEn = null, string? DescriptionAr = null,
-    IReadOnlyList<string>? FilterGroups = null, IReadOnlyList<string>? ExcludedFilterGroups = null);
+    IReadOnlyList<string>? FilterGroups = null, IReadOnlyList<string>? ExcludedFilterGroups = null,
+    IReadOnlyList<string>? ClearFields = null);
 
 /// <summary>
 /// A collection has no slug (internal-only, no URL) — dedupe/matching uses <c>Name</c> +
 /// <c>ParentName</c> instead (see <see cref="CatalogDedupeKeys.Collection"/>).
 /// </summary>
 public sealed record ParsedCollectionRow(
-    int RowNumber, string Name, string? Description, string? Color, string? Icon, string? ParentName, int SortOrder);
+    int RowNumber, string Name, string? Description, string? Color, string? Icon, string? ParentName, int? SortOrder);
 
 /// <summary>
 /// <see cref="Price"/> is nullable — a blank cell means "not provided" (defaults to 0 on create, or
@@ -63,7 +64,7 @@ public sealed record ParsedCollectionRow(
 /// </summary>
 public sealed record ParsedProductRow(
     int RowNumber, string ImportKey, string NameEn, string? NameAr, string? DescriptionEn, string? DescriptionAr,
-    decimal? Price, string CategorySlug, string? Status, int StockQuantity,
+    decimal? Price, string CategorySlug, string? Status, int? StockQuantity,
     IReadOnlyList<string> ImagePaths, IReadOnlyList<string> AdditionalCategorySlugs,
     IReadOnlyList<string>? CollectionNames = null,
     string? AdditionalDescriptionEn = null, string? AdditionalDescriptionAr = null, string? MainImageRef = null,
@@ -71,15 +72,21 @@ public sealed record ParsedProductRow(
     int? SortOrder = null,
     CatalogImportOperation Operation = CatalogImportOperation.Auto,
     bool IsParent = false,
-    IReadOnlyList<string>? ClearFields = null);
+    IReadOnlyList<string>? ClearFields = null,
+    string? InvalidOperation = null);
 
+/// <summary>
+/// <see cref="ParentKey"/> names the option that reveals a conditional group: <c>GroupKey=Value</c>. <see cref="IsDerived"/> marks a row
+/// the parser worked out from a product or variant row: it can create what is missing but never edits an existing group.
+/// </summary>
 public sealed record ParsedOptionGroupRow(
-    string ProductImportKey, string Key, string DisplayName, string? ParentKey, int SortOrder, bool IsRequired,
-    int RowNumber = 0, string? DisplayNameAr = null, bool IsConditional = false);
+    string ProductImportKey, string Key, string DisplayName, string? ParentKey, int? SortOrder, bool IsRequired,
+    int RowNumber = 0, string? DisplayNameAr = null, bool IsConditional = false,
+    bool IsDerived = false);
 
 public sealed record ParsedOptionRow(
-    string ProductImportKey, string GroupKey, string Value, string Label, int SortOrder, int RowNumber = 0,
-    string? LabelAr = null);
+    string ProductImportKey, string GroupKey, string Value, string Label, int? SortOrder, int RowNumber = 0,
+    string? LabelAr = null, bool IsDerived = false);
 
 
 /// <summary>
@@ -93,13 +100,15 @@ public sealed record ParsedOptionRow(
 /// </summary>
 public sealed record ParsedVariantRow(
     int RowNumber, string? Sku, string ProductImportKey, decimal? PriceOverride, decimal? ComparePrice,
-    string? Status, int LowStockThreshold, Guid? MembershipPlanId, IReadOnlyList<string> SelectedOptionValues,
+    string? Status, int? LowStockThreshold, Guid? MembershipPlanId, IReadOnlyList<string> SelectedOptionValues,
     string? Description = null,
     CatalogImportOperation Operation = CatalogImportOperation.Auto,
     bool ReplaceOptions = false,
     int? SortOrder = null,
     IReadOnlyList<KeyValuePair<string, string>>? SelectedOptionPairs = null,
-    IReadOnlyList<string>? ClearFields = null);
+    IReadOnlyList<string>? ClearFields = null,
+    string? InvalidOperation = null,
+    IReadOnlyList<string>? IgnoredFields = null);
 
 public sealed record ParsedCodeRow(
     int RowNumber, string VariantSku, string Code, string? SerialNumber, string? Pin,
@@ -186,7 +195,8 @@ public sealed record CatalogImportValidationReport(
     IReadOnlyList<CatalogImportRowResult> Rows,
     int MoveCount = 0,
     int ReplaceCount = 0,
-    int SkipCount = 0);
+    int SkipCount = 0,
+    string? Fingerprint = null);
 
 // ---------- Execute (Step 4) / Summary (Step 5) ----------
 

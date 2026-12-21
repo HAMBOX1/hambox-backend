@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using ClosedXML.Excel;
 using HAMBOX.Application.Abstractions;
@@ -178,7 +178,11 @@ internal sealed class ExportCatalogJobHandler(
             c.ParentId.HasValue ? collectionNameById.GetValueOrDefault(c.ParentId.Value) : null, c.SortOrder)).ToList();
 
         var images = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        var productIdToParentKey = products.ToDictionary(p => p.Id, p => p.ParentSku ?? p.Id.ToString());
+        // A product without a SKU of its own is written with its short code, which the import understands, unless two products share it.
+        var shortCodes = new CatalogProductLookup(
+            (await catalogDb.Products.AsNoTracking().Select(p => new { p.Id, p.ParentSku }).ToListAsync(ct)).Select(p => (p.Id, p.ParentSku)));
+        string Code(Guid id) => shortCodes.Find(CatalogProductLookup.ShortCode(id)) == id ? CatalogProductLookup.ShortCode(id) : id.ToString();
+        var productIdToParentKey = products.ToDictionary(p => p.Id, p => p.ParentSku ?? Code(p.Id));
         var productRows = new List<ParsedProductRow>();
         var index = 0;
         foreach (var product in products)
@@ -248,7 +252,8 @@ internal sealed class ExportCatalogJobHandler(
             foreach (var group in optionGroups)
             {
                 var parentKey = group.ParentOptionId.HasValue && optionById.TryGetValue(group.ParentOptionId.Value, out var parentOption)
-                    ? optionGroupById.GetValueOrDefault(parentOption.OptionGroupId)?.Key
+                    && optionGroupById.TryGetValue(parentOption.OptionGroupId, out var parentGroup)
+                    ? $"{parentGroup.Key}={parentOption.Value}"
                     : null;
                 optionGroupRows.Add(new ParsedOptionGroupRow(
                     productIdToParentKey[group.ProductId], group.Key, group.DisplayName, parentKey, group.SortOrder, group.IsRequired,
@@ -335,7 +340,7 @@ internal sealed class ExportCatalogJobHandler(
             var supplierCodeById = await suppliersDb.Suppliers.AsNoTracking()
                 .Where(s => supplierIds.Contains(s.Id))
                 .ToDictionaryAsync(s => s.Id, s => s.Code, ct);
-            var productKeyById = products.ToDictionary(p => p.Id, p => p.Id.ToString());
+            var productKeyById = productIdToParentKey;
 
             foreach (var mapping in mappings)
             {

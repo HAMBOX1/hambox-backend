@@ -63,6 +63,14 @@ public enum CatalogImportRowStatus
     Skip = 6,
 }
 
+/// <summary>What an import may do as a whole: create and update, only create, or only update what already exists.</summary>
+public enum CatalogImportMode
+{
+    Upsert = 0,
+    CreateOnly = 1,
+    UpdateOnly = 2,
+}
+
 public enum CatalogImportOperation
 {
     Auto = 0,

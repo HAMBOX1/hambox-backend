@@ -25,7 +25,8 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs;
 /// Catalog-only writes use a plain <see cref="CatalogDbContext"/> transaction (one schema, already
 /// atomic); a package that also carries supplier mappings additionally enlists Suppliers'
 /// <c>SuppliersDbContext</c> via <see cref="ICatalogSuppliersTransactionService"/>. Any unhandled
-/// exception rolls back everything — "never leave partial imports" is enforced here, not by best effort.
+/// exception rolls back everything — "never leave partial imports" is enforced here, not by best effort. The plan is built by
+/// the same <see cref="CatalogImportPlanner"/> call the validation screen used, and this class only applies each row's decision.
 /// </summary>
 internal sealed class ExecuteCatalogImportJobHandler(
     IBackgroundJobSerializer serializer,
@@ -46,6 +47,11 @@ internal sealed class ExecuteCatalogImportJobHandler(
         var job = await catalogDb.CatalogPackageJobs.FirstOrDefaultAsync(j => j.Id == payload.PackageJobId, cancellationToken)
             ?? throw new InvalidOperationException($"CatalogPackageJob '{payload.PackageJobId}' was not found.");
 
+        if (job.Status == CatalogPackageJobStatus.Completed)
+        {
+            return; // a retry of a run that already committed must not import the file a second time
+        }
+
         var summary = new ImportRunSummary();
 
         try
@@ -60,16 +66,17 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 package = await parser.ParseAsync(stream, job.Format, job.EntityType, packagePassword, cancellationToken);
             }
 
-            package = CatalogImportCorrectionApplier.Apply(package, payload.Corrections);
-            package = await CatalogImportLookupResolver.ResolveAsync(package, catalogDb, cancellationToken);
-
             job.ReportProgress(20);
             await context.ReportProgressAsync(20, cancellationToken);
 
-            var plan = await CatalogImportMatcher.BuildPlanAsync(package, catalogDb, payload.SkuStrategy, cancellationToken);
-            var rowOverridesByRowNumber = (payload.RowOverrides ?? [])
-                .Where(o => o.EntityType == "Variant")
-                .ToDictionary(o => o.RowNumber, o => o.Strategy);
+            var plan = await CatalogImportPlanner.PlanAsync(
+                package, catalogDb, payload.SkuStrategy, payload.Mode, payload.Strategy, payload.Corrections, payload.RowOverrides, cancellationToken);
+            if (payload.ExpectedFingerprint is { Length: > 0 } expected
+                && CatalogImportMatcher.ToReport(job.Id, job.Format, job.EntityType, plan).Fingerprint != expected)
+            {
+                throw new CatalogImportBlockedException(
+                    "The catalog changed after this file was checked, so nothing was imported. Check the file again to see what it would do now.");
+            }
 
             // A Stock sheet is nothing but codes (filed under variants that already exist), so it needs both switches on whatever the wizard sent.
             var options = job.EntityType == CatalogImportEntityType.Codes
@@ -77,32 +84,42 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 : payload.Options;
             var hasSupplierWrites = options.IncludeSuppliers && plan.SupplierMappings.Count > 0;
 
+            async Task RunAsync(CancellationToken ct)
+            {
+                await ApplyPlanAsync(job, plan, payload.SkuStrategy, options, summary, context, ct);
+                if (summary.Failed > 0 && !payload.AllowPartial)
+                {
+                    throw new CatalogImportBlockedException(
+                        $"{summary.Failed} row{(summary.Failed == 1 ? " has" : "s have")} errors, so nothing was imported. Fix them, or approve importing only the valid rows. "
+                        + string.Join(" ", summary.Errors.Take(5)));
+                }
+
+                // Saved in the same transaction: the job is marked done exactly when its changes are.
+                job.MarkCompleted(null, null, JsonSerializer.Serialize(new CatalogPackageSummary(
+                    summary.Created, summary.Updated, summary.Skipped, summary.Failed, summary.Errors, summary.NewVariantGroups,
+                    summary.Moved, summary.Replaced)));
+                await catalogDb.SaveChangesAsync(ct);
+            }
+
             if (hasSupplierWrites)
             {
-                await suppliersTransaction.ExecuteAsync(
-                    ct => ApplyPlanAsync(job, plan, payload.Strategy, payload.SkuStrategy, rowOverridesByRowNumber, options, summary, context, ct),
-                    cancellationToken);
+                await suppliersTransaction.ExecuteAsync(RunAsync, cancellationToken);
             }
             else
             {
                 await using var transaction = await catalogDb.Database.BeginTransactionAsync(cancellationToken);
                 try
                 {
-                    await ApplyPlanAsync(job, plan, payload.Strategy, payload.SkuStrategy, rowOverridesByRowNumber, options, summary, context, cancellationToken);
+                    await RunAsync(cancellationToken);
                     await transaction.CommitAsync(cancellationToken);
                 }
                 catch
                 {
-                    await transaction.RollbackAsync(cancellationToken);
+                    await transaction.RollbackAsync(CancellationToken.None);
                     throw;
                 }
             }
 
-            var resultSummary = new CatalogPackageSummary(
-                summary.Created, summary.Updated, summary.Skipped, summary.Failed, summary.Errors, summary.NewVariantGroups,
-                summary.Moved, summary.Replaced);
-            job.MarkCompleted(null, null, JsonSerializer.Serialize(resultSummary));
-            await catalogDb.SaveChangesAsync(cancellationToken);
             await context.ReportProgressAsync(100, cancellationToken);
         }
         catch (Exception ex)
@@ -111,20 +128,19 @@ internal sealed class ExecuteCatalogImportJobHandler(
             // again and the job would stay "Queued" forever. Drop the tracked state and record the failure cleanly.
             catalogDb.ChangeTracker.Clear();
             var failedJob = await catalogDb.CatalogPackageJobs.FirstAsync(j => j.Id == payload.PackageJobId, CancellationToken.None);
-            failedJob.MarkFailed(ex is DbUpdateException
-                ? "A value in the file is out of range for the database (check prices, name lengths and quantities). Nothing was imported."
-                : ex.Message);
+            failedJob.MarkFailed(CatalogImportFailure.Describe(ex));
             await catalogDb.SaveChangesAsync(CancellationToken.None);
-            throw;
+            if (ex is not CatalogImportBlockedException)
+            {
+                throw;
+            }
         }
     }
 
     private async Task ApplyPlanAsync(
         CatalogPackageJob job,
         CatalogImportPlan plan,
-        CatalogDuplicateStrategy strategy,
         CatalogSkuStrategy skuStrategy,
-        IReadOnlyDictionary<int, CatalogDuplicateStrategy> rowOverridesByRowNumber,
         CatalogPackageOptions options,
         ImportRunSummary summary,
         IBackgroundJobContext context,
@@ -145,6 +161,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
             (await catalogDb.Categories.AsNoTracking().Select(c => new { c.Id, c.Slug }).ToListAsync(cancellationToken))
                 .ForEach(c => { slugToId[c.Slug] = c.Id; takenSlugs.Add(c.Slug); });
 
+            FailInvalid(plan.Categories, r => $"Category '{r.Slug}'", summary);
             var remaining = new List<CatalogImportPlanRow<ParsedCategoryRow>>(plan.Categories.Where(r => r.Status != CatalogImportRowStatus.Invalid));
             var configuresFilters = remaining.Any(r => r.Row.FilterGroups is { Count: > 0 } || r.Row.ExcludedFilterGroups is { Count: > 0 });
             if (configuresFilters)
@@ -174,20 +191,22 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
                     Guid? parentId = string.IsNullOrEmpty(row.ParentSlug) ? null : slugToId[row.ParentSlug];
 
-                    if (planRow.ExistingId is { } existingId && strategy != CatalogDuplicateStrategy.Rename)
+                    if (planRow.ExistingId is { } existingId && planRow.Status != CatalogImportRowStatus.New)
                     {
-                        if (strategy == CatalogDuplicateStrategy.Skip)
+                        if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
                         {
                             summary.Skipped++;
                         }
                         else
                         {
                             var existing = await catalogDb.Categories.FirstAsync(c => c.Id == existingId, cancellationToken);
-                            existing.Update(row.NameAr ?? row.NameEn, row.NameEn, row.Slug, parentId);
+                            // A blank cell keeps what is there: the Arabic name, the parent (unless cleared by name) and so on.
+                            var newParent = parentId ?? (CatalogImportText.Names(row.ClearFields, "ParentCategoryKey", "ParentSlug") ? null : existing.ParentId);
+                            existing.Update(row.NameAr ?? existing.NameAr, string.IsNullOrWhiteSpace(row.NameEn) ? existing.NameEn : row.NameEn, existing.Slug, newParent);
                             ApplyCategoryState(existing, row);
                             if (configuresFilters)
                             {
-                                await ApplyFilterGroupsAsync(row, parentId, existingId, effectiveFilterGroups, knownFilterKeys, cancellationToken);
+                                await ApplyFilterGroupsAsync(row, newParent, existingId, effectiveFilterGroups, knownFilterKeys, cancellationToken);
                             }
 
                             summary.Updated++;
@@ -202,6 +221,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                             : row.Slug;
 
                         var category = Category.Create(row.NameAr ?? row.NameEn, row.NameEn, slug, parentId);
+                        category.Deactivate(); // a new category is shown to customers only when its row says Active
                         ApplyCategoryState(category, row);
                         catalogDb.Categories.Add(category);
                         if (configuresFilters)
@@ -239,6 +259,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
             (await catalogDb.ProductCollections.AsNoTracking().Select(c => new { c.Id, c.Name }).ToListAsync(cancellationToken))
                 .ForEach(c => nameToId[c.Name] = c.Id);
 
+            FailInvalid(plan.Collections, r => $"Collection '{r.Name}'", summary);
             var remainingCollections = new List<CatalogImportPlanRow<ParsedCollectionRow>>(
                 plan.Collections.Where(r => r.Status != CatalogImportRowStatus.Invalid));
             var progressedCollections = true;
@@ -255,16 +276,18 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
                     Guid? parentId = string.IsNullOrEmpty(row.ParentName) ? null : nameToId[row.ParentName];
 
-                    if (planRow.ExistingId is { } existingId && strategy != CatalogDuplicateStrategy.Rename)
+                    if (planRow.ExistingId is { } existingId && planRow.Status != CatalogImportRowStatus.New)
                     {
-                        if (strategy == CatalogDuplicateStrategy.Skip)
+                        if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
                         {
                             summary.Skipped++;
                         }
                         else
                         {
                             var existing = await catalogDb.ProductCollections.FirstAsync(c => c.Id == existingId, cancellationToken);
-                            existing.Update(row.Name, row.Description, row.Color, row.Icon, parentId, row.SortOrder);
+                            existing.Update(
+                                row.Name, row.Description ?? existing.Description, row.Color ?? existing.Color, row.Icon ?? existing.Icon,
+                                parentId, row.SortOrder ?? existing.SortOrder);
                             summary.Updated++;
                         }
 
@@ -272,7 +295,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     }
                     else
                     {
-                        var collection = ProductCollection.Create(row.Name, row.Description, row.Color, row.Icon, parentId, row.SortOrder);
+                        var collection = ProductCollection.Create(row.Name, row.Description, row.Color, row.Icon, parentId, row.SortOrder ?? 0);
                         catalogDb.ProductCollections.Add(collection);
                         nameToId[row.Name] = collection.Id;
                         summary.Created++;
@@ -296,356 +319,97 @@ internal sealed class ExecuteCatalogImportJobHandler(
         await context.ReportProgressAsync(40, cancellationToken);
 
         // ---------- Products (always processed — the base entity for both formats) ----------
+        var productIndex = await catalogDb.Products.AsNoTracking().Select(p => new { p.Id, p.ParentSku }).ToListAsync(cancellationToken);
+        var lookup = new CatalogProductLookup(productIndex.Select(p => (p.Id, p.ParentSku)));
+        var takenParentSkus = productIndex.Select(p => p.ParentSku).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Guid? ProductId(string reference) => productKeyToId.TryGetValue(reference, out var id) ? id : lookup.Find(reference);
+
         {
-            foreach (var planRow in plan.Products)
+            FailInvalid(plan.Products, r => $"Product '{r.ParentSku ?? r.NameEn}'", summary);
+            var updating = plan.Products
+                .Where(r => r.Status == CatalogImportRowStatus.Updated && r.ExistingId is not null)
+                .Select(r => r.ExistingId!.Value).ToList();
+            var loaded = await catalogDb.Products
+                .Include(p => p.AdditionalCategories)
+                .Include(p => p.Collections)
+                .Where(p => updating.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, cancellationToken);
+
+            foreach (var planRow in plan.Products.Where(r => r.Status != CatalogImportRowStatus.Invalid))
             {
                 var row = planRow.Row;
-                if (planRow.Status == CatalogImportRowStatus.Invalid)
+                if (planRow.ExistingId is { } knownId && planRow.Status != CatalogImportRowStatus.New)
                 {
-                    summary.Failed++;
-                    summary.Errors.Add($"Product '{row.NameEn}': {string.Join(' ', planRow.Errors)}");
-                    continue;
-                }
-
-                if (planRow.ExistingId is { } knownId)
-                {
-                    productKeyToId[row.ImportKey] = knownId;
-                    if (!string.IsNullOrWhiteSpace(row.ParentSku))
-                    {
-                        productKeyToId[row.ParentSku] = knownId;
-                    }
-                }
-
-                if (row.Operation == CatalogImportOperation.Skip)
-                {
-                    summary.Skipped++;
-                    continue;
-                }
-
-                if (!slugToId.TryGetValue(row.CategorySlug, out var categoryId))
-                {
-                    summary.Failed++;
-                    summary.Errors.Add($"Product '{row.NameEn}': category '{row.CategorySlug}' could not be resolved.");
-                    continue;
-                }
-
-                var additionalCategoryIds = row.AdditionalCategorySlugs
-                    .Where(slug => slugToId.ContainsKey(slug))
-                    .Select(slug => slugToId[slug])
-                    .ToList();
-                var collectionIds = (row.CollectionNames ?? [])
-                    .Where(name => collectionNameToId.ContainsKey(name))
-                    .Select(name => collectionNameToId[name])
-                    .ToList();
-
-                if (planRow.ExistingId is { } existingId && strategy != CatalogDuplicateStrategy.Rename)
-                {
-                    productKeyToId[row.ImportKey] = existingId;
-                    if (strategy == CatalogDuplicateStrategy.Skip)
+                    MapProduct(row, knownId);
+                    if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
                     {
                         summary.Skipped++;
-                    }
-                    else
-                    {
-                        var existing = await catalogDb.Products.FirstAsync(p => p.Id == existingId, cancellationToken);
-                        var descriptionEn = strategy == CatalogDuplicateStrategy.Merge
-                            ? (string.IsNullOrWhiteSpace(row.DescriptionEn) ? existing.DescriptionEn : row.DescriptionEn)
-                            : row.DescriptionEn ?? existing.DescriptionEn;
-                        existing.Update(row.NameAr ?? existing.NameAr, row.NameEn, row.DescriptionAr ?? existing.DescriptionAr, descriptionEn);
-                        existing.ChangePrice(row.Price ?? existing.Price);
-                        if (row.AdditionalDescriptionEn is not null || row.AdditionalDescriptionAr is not null)
-                        {
-                            existing.SetAdditionalDescription(row.AdditionalDescriptionEn, row.AdditionalDescriptionAr);
-                        }
-
-                        ApplyRequestedStatus(existing, row.Status);
-                        if (row.SortOrder is { } productSortOrder)
-                        {
-                            existing.SetSortOrder(productSortOrder);
-                        }
-
-                        if (!string.IsNullOrWhiteSpace(row.ParentSku))
-                        {
-                            existing.SetParentSku(row.ParentSku);
-                        }
-
-                        ClearProductFields(existing, row.ClearFields);
-                        if (additionalCategoryIds.Count > 0)
-                        {
-                            existing.SetAdditionalCategories(additionalCategoryIds);
-                        }
-
-                        if (collectionIds.Count > 0)
-                        {
-                            existing.SetCollections(collectionIds);
-                        }
-
-                        summary.Updated++;
+                        continue;
                     }
                 }
-                else
+
+                Guid? categoryId = null;
+                if (!string.IsNullOrWhiteSpace(row.CategorySlug))
                 {
-                    var product = Product.Create(
-                        row.NameAr ?? row.NameEn, row.NameEn, row.DescriptionAr ?? string.Empty, row.DescriptionEn ?? string.Empty,
-                        row.Price ?? 0m, categoryId);
-                    product.SetInitialStock(row.StockQuantity);
-                    product.SetAdditionalDescription(row.AdditionalDescriptionEn, row.AdditionalDescriptionAr);
-                    product.SetParentSku(row.ParentSku);
-                    if (row.SortOrder is { } newProductSortOrder)
+                    if (!slugToId.TryGetValue(row.CategorySlug, out var resolved))
                     {
-                        product.SetSortOrder(newProductSortOrder);
+                        summary.Failed++;
+                        summary.Errors.Add($"Product '{row.NameEn}': category '{row.CategorySlug}' could not be resolved.");
+                        continue;
                     }
 
-                    product.SetParentProduct(row.IsParent);
-                    ApplyRequestedStatus(product, row.Status);
-                    if (additionalCategoryIds.Count > 0)
-                    {
-                        product.SetAdditionalCategories(additionalCategoryIds);
-                    }
-
-                    if (collectionIds.Count > 0)
-                    {
-                        product.SetCollections(collectionIds);
-                    }
-
-                    catalogDb.Products.Add(product);
-                    productKeyToId[row.ImportKey] = product.Id;
-                    if (!string.IsNullOrWhiteSpace(row.ParentSku))
-                    {
-                        productKeyToId[row.ParentSku] = product.Id;
-                    }
-
-                    summary.Created++;
+                    categoryId = resolved;
                 }
+
+                var additional = row.AdditionalCategorySlugs.Where(slugToId.ContainsKey).Select(slug => slugToId[slug]).ToList();
+                var collections = (row.CollectionNames ?? []).Where(collectionNameToId.ContainsKey).Select(name => collectionNameToId[name]).ToList();
+                if (planRow.ExistingId is { } existingId && planRow.Status != CatalogImportRowStatus.New)
+                {
+                    UpdateProduct(loaded[existingId], row, categoryId, additional, collections);
+                    summary.Updated++;
+                    continue;
+                }
+
+                var product = Product.Create(
+                    row.NameAr ?? row.NameEn, row.NameEn, row.DescriptionAr ?? string.Empty, row.DescriptionEn ?? string.Empty,
+                    row.Price ?? 0m, categoryId!.Value);
+                product.SetInitialStock(row.StockQuantity ?? 0);
+                product.SetAdditionalDescription(row.AdditionalDescriptionEn, row.AdditionalDescriptionAr);
+                product.SetParentSku(planRow.ExistingId is not null && row.ParentSku is { } copied ? MakeUnique(copied, takenParentSkus) : row.ParentSku);
+                product.SetSortOrder(row.SortOrder ?? 0);
+                product.SetParentProduct(row.IsParent);
+                product.SetAdditionalCategories(additional.Where(id => id != categoryId));
+                product.SetCollections(collections);
+                ApplyRequestedStatus(product, row.Status);
+                catalogDb.Products.Add(product);
+                MapProduct(row, product.Id);
+                summary.Created++;
             }
 
             await catalogDb.SaveChangesAsync(cancellationToken);
+        }
+
+        void MapProduct(ParsedProductRow row, Guid id)
+        {
+            foreach (var key in new[] { row.ImportKey, row.ParentSku }.Where(k => !string.IsNullOrWhiteSpace(k)))
+            {
+                productKeyToId[key!] = id;
+            }
         }
 
         job.ReportProgress(50);
         await context.ReportProgressAsync(50, cancellationToken);
 
-        // ---------- Variant groups / options (parents-before-children for nested groups —
-        // must be resolved before Variants, since a variant's SelectedOptionValues reference them
-        // by name; ProductOptionGroups/ProductOptions were previously matched/reported but never
-        // actually persisted here, even for .hambox imports). ----------
-        // Keyed by normalized GroupKey (trimmed + uppercased) so a re-typed or differently-cased
-        // GroupKey reuses the same Variant Group instead of creating a near-duplicate.
-        var groupKeyToId = new Dictionary<(Guid ProductId, string Key), Guid>();
-        var optionValueToId = new Dictionary<(Guid ProductId, string Value), Guid>();
-
+        // ---------- Option groups, options and variants ----------
         if (options.IncludeVariants)
         {
-            (await catalogDb.ProductOptionGroups.AsNoTracking().Select(g => new { g.Id, g.ProductId, g.Key }).ToListAsync(cancellationToken))
-                .ForEach(g => groupKeyToId[(g.ProductId, NormalizeGroupKey(g.Key))] = g.Id);
-            (await catalogDb.ProductOptions.AsNoTracking()
-                .Join(catalogDb.ProductOptionGroups.AsNoTracking(), o => o.OptionGroupId, g => g.Id, (o, g) => new { o.Id, o.Value, g.ProductId })
-                .ToListAsync(cancellationToken))
-                .ForEach(o => optionValueToId[(o.ProductId, o.Value)] = o.Id);
-
-            var remainingGroups = new List<CatalogImportPlanRow<ParsedOptionGroupRow>>(plan.OptionGroups.Where(r => r.Status != CatalogImportRowStatus.Invalid));
-            var progressedGroups = true;
-            while (remainingGroups.Count > 0 && progressedGroups)
-            {
-                progressedGroups = false;
-                foreach (var planRow in remainingGroups.ToList())
-                {
-                    var row = planRow.Row;
-                    if (!productKeyToId.TryGetValue(row.ProductImportKey, out var productId))
-                    {
-                        continue; // product not resolved yet (or never will be) — reported as stuck below
-                    }
-
-                    if (!string.IsNullOrEmpty(row.ParentKey) && !groupKeyToId.ContainsKey((productId, NormalizeGroupKey(row.ParentKey))))
-                    {
-                        continue; // parent group not resolved yet — retry next pass
-                    }
-
-                    Guid? parentGroupId = string.IsNullOrEmpty(row.ParentKey) ? null : groupKeyToId[(productId, NormalizeGroupKey(row.ParentKey))];
-
-                    if (!groupKeyToId.ContainsKey((productId, NormalizeGroupKey(row.Key))))
-                    {
-                        var group = ProductOptionGroup.Create(productId, row.Key, row.DisplayName, row.SortOrder, row.IsRequired, parentGroupId, row.DisplayNameAr);
-                        catalogDb.ProductOptionGroups.Add(group);
-                        groupKeyToId[(productId, NormalizeGroupKey(row.Key))] = group.Id;
-                        summary.Created++;
-                        summary.NewVariantGroups.Add($"{row.DisplayName} ({row.Key})");
-                    }
-
-                    remainingGroups.Remove(planRow);
-                    progressedGroups = true;
-                }
-            }
-
-            foreach (var stuck in remainingGroups)
-            {
-                summary.Failed++;
-                summary.Errors.Add($"Variant group '{stuck.Row.Key}': product or parent group could not be resolved.");
-            }
-
+            var catalogOptions = await ImportOptionBook.LoadAsync(catalogDb, cancellationToken);
+            ApplyOptionGroups(plan, ProductId, catalogOptions, summary);
             await catalogDb.SaveChangesAsync(cancellationToken);
 
-            foreach (var planRow in plan.Options)
-            {
-                var row = planRow.Row;
-                if (planRow.Status == CatalogImportRowStatus.Invalid)
-                {
-                    summary.Failed++;
-                    summary.Errors.Add($"Variant option '{row.Value}': {string.Join(' ', planRow.Errors)}");
-                    continue;
-                }
-
-                if (!productKeyToId.TryGetValue(row.ProductImportKey, out var productId)
-                    || !groupKeyToId.TryGetValue((productId, NormalizeGroupKey(row.GroupKey)), out var groupId))
-                {
-                    summary.Failed++;
-                    summary.Errors.Add($"Variant option '{row.Value}': variant group '{row.GroupKey}' could not be resolved.");
-                    continue;
-                }
-
-                if (!optionValueToId.ContainsKey((productId, row.Value)))
-                {
-                    var option = ProductOption.Create(groupId, row.Value, row.Label, row.SortOrder, null, row.LabelAr);
-                    catalogDb.ProductOptions.Add(option);
-                    optionValueToId[(productId, row.Value)] = option.Id;
-                    summary.Created++;
-                }
-            }
-
-            await catalogDb.SaveChangesAsync(cancellationToken);
-        }
-
-        job.ReportProgress(60);
-        await context.ReportProgressAsync(60, cancellationToken);
-
-        // ---------- Variants ----------
-        if (options.IncludeVariants)
-        {
-            (await catalogDb.ProductVariants.AsNoTracking().Select(v => new { v.Id, v.Sku }).ToListAsync(cancellationToken))
-                .ForEach(v => { skuToVariantId[v.Sku] = v.Id; takenSkus.Add(v.Sku); });
-
-            foreach (var planRow in plan.Variants)
-            {
-                var row = planRow.Row;
-                var label = row.Sku ?? $"row {row.RowNumber}";
-                if (planRow.Status == CatalogImportRowStatus.Invalid)
-                {
-                    summary.Failed++;
-                    summary.Errors.Add($"Variant '{label}': {string.Join(' ', planRow.Errors)}");
-                    continue;
-                }
-
-                if (!productKeyToId.TryGetValue(row.ProductImportKey, out var productId))
-                {
-                    summary.Failed++;
-                    summary.Errors.Add($"Variant '{label}': product '{row.ProductImportKey}' could not be resolved.");
-                    continue;
-                }
-
-                if (planRow.Status == CatalogImportRowStatus.Skip)
-                {
-                    summary.Skipped++;
-                    continue;
-                }
-
-                var selectedValues = (row.SelectedOptionPairs is { Count: > 0 } ? row.SelectedOptionPairs.Select(p => p.Value) : row.SelectedOptionValues).ToList();
-                var optionIds = selectedValues
-                    .Where(v => optionValueToId.ContainsKey((productId, v)))
-                    .Select(v => optionValueToId[(productId, v)])
-                    .ToList();
-
-                var rowStrategy = rowOverridesByRowNumber.TryGetValue(row.RowNumber, out var overrideStrategy) ? overrideStrategy : strategy;
-                var explicitOperation = row.Operation != CatalogImportOperation.Auto;
-
-                if (planRow.ExistingId is { } existingId && (rowStrategy != CatalogDuplicateStrategy.Rename || explicitOperation))
-                {
-                    skuToVariantId[row.Sku!] = existingId;
-                    if (rowStrategy == CatalogDuplicateStrategy.Skip && !explicitOperation)
-                    {
-                        summary.Skipped++;
-                    }
-                    else
-                    {
-                        var existing = await catalogDb.ProductVariants.FirstAsync(v => v.Id == existingId, cancellationToken);
-                        var inheritedPrice = await catalogDb.Products.Where(p => p.Id == existing.ProductId).Select(p => p.Price).FirstOrDefaultAsync(cancellationToken);
-                        var status = !string.IsNullOrWhiteSpace(row.Status) && Enum.TryParse<ProductVariantStatus>(row.Status, out var parsedStatus) ? parsedStatus : existing.Status;
-                        var sortOrder = row.SortOrder ?? existing.SortOrder;
-
-                        if (existing.ProductId != productId || row.Operation == CatalogImportOperation.Move)
-                        {
-                            existing.MoveToProduct(productId, row.PriceOverride ?? existing.PriceOverride ?? inheritedPrice, sortOrder);
-                            summary.Moved++;
-                        }
-
-                        existing.Update(
-                            row.Sku!, existing.PlanId, row.PriceOverride ?? existing.PriceOverride, row.ComparePrice ?? existing.ComparePrice,
-                            sortOrder, status, existing.IsVisible, existing.MembershipPlanId, row.LowStockThreshold,
-                            existing.CostPrice, existing.MemberPrice);
-
-                        if (row.ReplaceOptions || row.Operation == CatalogImportOperation.Replace)
-                        {
-                            existing.SetOptions(optionIds);
-                            summary.Replaced++;
-                        }
-                        else if (optionIds.Count > 0)
-                        {
-                            existing.SetOptions(optionIds);
-                        }
-
-                        if (row.Description is not null)
-                        {
-                            existing.SetDescription(ToHtml(row.Description), false);
-                        }
-
-                        ClearProductVariantFields(existing, row.ClearFields);
-
-                        if (planRow.Status != CatalogImportRowStatus.Move && planRow.Status != CatalogImportRowStatus.Replace)
-                        {
-                            summary.Updated++;
-                        }
-                    }
-                }
-                else
-                {
-                    // Sku strategy: UseImportedSku/GenerateMissingOnly-with-a-value keep the file's
-                    // Sku (renamed on a Rename-strategy collision); otherwise a fresh one is generated
-                    // via the same helper the manual "Generate Variants" admin action uses.
-                    var providesOwnSku = !string.IsNullOrWhiteSpace(row.Sku)
-                        && (skuStrategy != CatalogSkuStrategy.AutoGenerate);
-                    var sku = providesOwnSku
-                        ? (planRow.ExistingId is not null ? MakeUnique(row.Sku!, takenSkus) : row.Sku!)
-                        : VariantCombinationHelper.BuildSku(productId.ToString("N")[..8].ToUpperInvariant(), selectedValues, takenSkus);
-
-                    var variant = ProductVariant.Create(productId, sku, null, row.PriceOverride, row.ComparePrice, row.SortOrder ?? 0, row.LowStockThreshold);
-                    if (optionIds.Count > 0)
-                    {
-                        variant.SetOptions(optionIds);
-                    }
-
-                    if (row.Description is not null)
-                    {
-                        variant.SetDescription(ToHtml(row.Description), false);
-                    }
-
-                    ApplyRequestedVariantStatus(variant, row.Status);
-
-                    catalogDb.ProductVariants.Add(variant);
-                    if (!string.IsNullOrWhiteSpace(row.Sku))
-                    {
-                        skuToVariantId[row.Sku] = variant.Id;
-                    }
-
-                    if (providesOwnSku)
-                    {
-                        takenSkus.Add(sku);
-                    }
-
-                    summary.Created++;
-                }
-            }
-
-            await catalogDb.SaveChangesAsync(cancellationToken);
-
+            job.ReportProgress(60);
+            await context.ReportProgressAsync(60, cancellationToken);
+            await ApplyVariantsAsync(plan.Variants, skuStrategy, ProductId, catalogOptions, skuToVariantId, takenSkus, summary, cancellationToken);
             await catalogDb.SaveChangesAsync(cancellationToken);
         }
 
@@ -669,13 +433,9 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
                 if (planRow.Status == CatalogImportRowStatus.Duplicate)
                 {
-                    // A digital code's value is its identity — Skip/Update/Merge all mean "leave it alone";
-                    // only Rename (treated as "import as a new code anyway") re-adds it.
-                    if (strategy != CatalogDuplicateStrategy.Rename)
-                    {
-                        summary.Skipped++;
-                        continue;
-                    }
+                    // A digital code's value is its identity: the same code can't be stocked twice, whatever the strategy.
+                    summary.Skipped++;
+                    continue;
                 }
 
                 if (!skuToVariantId.TryGetValue(row.VariantSku, out var variantId))
@@ -722,7 +482,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
             {
                 var row = planRow.Row;
                 if (!supplierIdByCode.TryGetValue(row.SupplierCode, out var supplierId)
-                    || !productKeyToId.TryGetValue(row.ProductImportKey, out var productId))
+                    || ProductId(row.ProductImportKey) is not { } productId)
                 {
                     summary.Errors.Add($"Supplier mapping for '{row.ExternalProductId}': supplier or product not found — skipped.");
                     summary.Skipped++;
@@ -744,7 +504,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
     {
         if (row.DescriptionEn is not null)
         {
-            category.SetDescription(ToHtml(row.DescriptionEn));
+            category.SetDescription(CatalogImportText.ToHtml(row.DescriptionEn));
         }
 
         if (row.DescriptionAr is not null)
@@ -752,16 +512,31 @@ internal sealed class ExecuteCatalogImportJobHandler(
             category.SetDescriptionAr(row.DescriptionAr);
         }
 
-        if (row.Status is null)
+        if (row.SortOrder is { } sortOrder)
+        {
+            category.SetSortOrder(sortOrder);
+        }
+
+        if (CatalogImportText.Names(row.ClearFields, "DescriptionEN"))
+        {
+            category.SetDescription(null);
+        }
+
+        if (CatalogImportText.Names(row.ClearFields, "DescriptionAR"))
+        {
+            category.SetDescriptionAr(null);
+        }
+
+        if (CatalogImportMatcher.CategoryStatus(row) is not { } status)
         {
             return;
         }
 
-        if (row.Status.Equals("Draft", StringComparison.OrdinalIgnoreCase))
+        if (status.Equals("Draft", StringComparison.OrdinalIgnoreCase))
         {
             category.SetDraft(true);
         }
-        else if (row.Status.Equals("Inactive", StringComparison.OrdinalIgnoreCase))
+        else if (status.Equals("Inactive", StringComparison.OrdinalIgnoreCase))
         {
             category.SetDraft(false);
             if (category.IsActive)
@@ -841,15 +616,343 @@ internal sealed class ExecuteCatalogImportJobHandler(
             .Select(s => s.GroupKey)
             .ToListAsync(cancellationToken);
 
-    /// <summary>A sheet cell is plain text, or HTML written by our own export: either way what is stored is sanitized HTML.</summary>
-    private static string ToHtml(string text) =>
-        text.TrimStart().StartsWith('<')
-            ? ProductOptionDescriptionSanitizer.Sanitize(text) ?? string.Empty
-            : $"<p>{WebUtility.HtmlEncode(text)}</p>";
+    private static void FailInvalid<TRow>(IEnumerable<CatalogImportPlanRow<TRow>> rows, Func<TRow, string> label, ImportRunSummary summary)
+    {
+        foreach (var row in rows.Where(r => r.Status == CatalogImportRowStatus.Invalid))
+        {
+            summary.Failed++;
+            summary.Errors.Add($"{label(row.Row)}: {string.Join(' ', row.Errors)}");
+        }
+    }
+
+    private void UpdateProduct(Product product, ParsedProductRow row, Guid? categoryId, List<Guid> additional, List<Guid> collections)
+    {
+        product.Update(
+            row.NameAr ?? product.NameAr,
+            string.IsNullOrWhiteSpace(row.NameEn) ? product.NameEn : row.NameEn,
+            row.DescriptionAr ?? product.DescriptionAr,
+            row.DescriptionEn ?? product.DescriptionEn);
+        if (row.Price is { } price)
+        {
+            product.ChangePrice(price);
+        }
+
+        if (row.AdditionalDescriptionEn is not null || row.AdditionalDescriptionAr is not null)
+        {
+            product.SetAdditionalDescription(
+                row.AdditionalDescriptionEn ?? product.AdditionalDescriptionEn, row.AdditionalDescriptionAr ?? product.AdditionalDescriptionAr);
+        }
+
+        if (CatalogImportText.Names(row.ClearFields, "Description"))
+        {
+            product.Update(product.NameAr, product.NameEn, string.Empty, string.Empty);
+        }
+
+        if (CatalogImportText.Names(row.ClearFields, "AdditionalDescription"))
+        {
+            product.SetAdditionalDescription(null, null);
+        }
+
+        // Links added to a product that is already tracked must be handed to the context themselves (see SetAdditionalCategories):
+        // left to the navigation alone they are saved as edits of rows that do not exist, and the whole import fails.
+        var wanted = additional.Count > 0 ? additional
+            : CatalogImportText.Names(row.ClearFields, "AdditionalCategories") ? []
+            : product.AdditionalCategories.Select(c => c.CategoryId).ToList();
+        if (categoryId is { } primary && primary != product.CategoryId)
+        {
+            catalogDb.ProductCategories.AddRange(product.SetAdditionalCategories(wanted.Where(id => id != primary && id != product.CategoryId)));
+            product.ChangeCategory(primary);
+        }
+
+        catalogDb.ProductCategories.AddRange(product.SetAdditionalCategories(wanted.Where(id => id != product.CategoryId)));
+        if (collections.Count > 0 || CatalogImportText.Names(row.ClearFields, "InternalCategories"))
+        {
+            catalogDb.ProductCollectionItems.AddRange(product.SetCollections(collections));
+        }
+
+        if (row.SortOrder is { } sortOrder)
+        {
+            product.SetSortOrder(sortOrder);
+        }
+
+        ApplyRequestedStatus(product, row.Status);
+    }
+
+    private void ApplyOptionGroups(CatalogImportPlan plan, Func<string, Guid?> productId, ImportOptionBook book, ImportRunSummary summary)
+    {
+        FailInvalid(plan.OptionGroups, r => $"Variant group '{r.Key}'", summary);
+        FailInvalid(plan.Options, r => $"Variant option '{r.Value}'", summary);
+
+        // A conditional group needs the option that reveals it, and an option needs its group, so the two are taken in turns
+        // until neither moves any more.
+        var groups = plan.OptionGroups.Where(r => r.Status != CatalogImportRowStatus.Invalid).ToList();
+        var values = plan.Options.Where(r => r.Status != CatalogImportRowStatus.Invalid).ToList();
+        int before;
+        do
+        {
+            before = groups.Count + values.Count;
+            groups.RemoveAll(planRow =>
+            {
+                var row = planRow.Row;
+                if (productId(row.ProductImportKey) is not { } product)
+                {
+                    return false;
+                }
+
+                if (planRow.ExistingId is { } existingId && book.Group(existingId) is { } existing && existing.ProductId == product)
+                {
+                    if (planRow.Status == CatalogImportRowStatus.Updated)
+                    {
+                        catalogDb.Attach(existing);
+                        existing.Update(
+                            string.IsNullOrWhiteSpace(row.DisplayName) ? existing.DisplayName : row.DisplayName,
+                            row.SortOrder ?? existing.SortOrder, row.IsRequired, existing.DescriptionHtml, row.DisplayNameAr);
+                        summary.Updated++;
+                    }
+
+                    return true;
+                }
+
+                Guid? parentOption = null;
+                if (!string.IsNullOrWhiteSpace(row.ParentKey))
+                {
+                    parentOption = CatalogImportMatcher.ParsePair(row.ParentKey) is { } parent ? book.FindOption(product, parent.Group, parent.Value) : null;
+                    if (parentOption is null)
+                    {
+                        return false;
+                    }
+                }
+
+                if (book.FindGroup(product, row.Key, parentOption) is null)
+                {
+                    var name = string.IsNullOrWhiteSpace(row.DisplayName) ? row.Key : row.DisplayName;
+                    var group = ProductOptionGroup.Create(
+                        product, row.Key, name, row.SortOrder ?? book.NextGroupOrder(product), row.IsRequired, parentOption, row.DisplayNameAr);
+                    catalogDb.ProductOptionGroups.Add(group);
+                    book.Add(group);
+                    summary.Created++;
+                    summary.NewVariantGroups.Add($"{name} ({row.Key})");
+                }
+
+                return true;
+            });
+
+            values.RemoveAll(planRow =>
+            {
+                var row = planRow.Row;
+                if (productId(row.ProductImportKey) is not { } product || book.Groups(product, row.GroupKey) is not { Count: > 0 } named)
+                {
+                    return false;
+                }
+
+                if (planRow.ExistingId is { } existingId && planRow.Status == CatalogImportRowStatus.Updated
+                    && book.Option(existingId) is { } existing && named.Any(g => g.Id == existing.OptionGroupId))
+                {
+                    catalogDb.Attach(existing);
+                    existing.Update(string.IsNullOrWhiteSpace(row.Label) ? existing.Label : row.Label, row.SortOrder ?? existing.SortOrder, existing.DescriptionHtml, row.LabelAr);
+                    summary.Updated++;
+                    return true;
+                }
+
+                // Several conditional groups may share this name; which one gets a new value is then decided by the variant that uses it.
+                if (named.Count == 1 && book.OptionIn(named[0].Id, row.Value) is null)
+                {
+                    AddOption(named[0].Id, row.Value, row.Label, row.IsDerived ? null : row.SortOrder, row.LabelAr, book, summary);
+                }
+
+                return true;
+            });
+        }
+        while (groups.Count + values.Count < before);
+
+        foreach (var stuck in groups)
+        {
+            summary.Failed++;
+            summary.Errors.Add($"Variant group '{stuck.Row.Key}': product or parent group could not be resolved.");
+        }
+
+        foreach (var stuck in values)
+        {
+            summary.Failed++;
+            summary.Errors.Add($"Variant option '{stuck.Row.Value}': variant group '{stuck.Row.GroupKey}' could not be resolved.");
+        }
+    }
+
+    private Guid AddOption(Guid groupId, string value, string? label, int? sortOrder, string? labelAr, ImportOptionBook book, ImportRunSummary summary)
+    {
+        var option = ProductOption.Create(groupId, value, string.IsNullOrWhiteSpace(label) ? value : label, sortOrder ?? book.NextOptionOrder(groupId), null, labelAr);
+        catalogDb.ProductOptions.Add(option);
+        book.Add(option);
+        summary.Created++;
+        return option.Id;
+    }
+
+    private async Task ApplyVariantsAsync(
+        IReadOnlyList<CatalogImportPlanRow<ParsedVariantRow>> rows,
+        CatalogSkuStrategy skuStrategy,
+        Func<string, Guid?> productId,
+        ImportOptionBook book,
+        Dictionary<string, Guid> skuToVariantId,
+        HashSet<string> takenSkus,
+        ImportRunSummary summary,
+        CancellationToken cancellationToken)
+    {
+        (await catalogDb.ProductVariants.AsNoTracking().Select(v => new { v.Id, v.Sku }).ToListAsync(cancellationToken))
+            .ForEach(v => { skuToVariantId[v.Sku] = v.Id; takenSkus.Add(v.Sku); });
+        FailInvalid(rows, r => $"Variant '{r.Sku ?? $"row {r.RowNumber}"}'", summary);
+
+        static bool Writes(CatalogImportRowStatus status) =>
+            status is CatalogImportRowStatus.Updated or CatalogImportRowStatus.Move or CatalogImportRowStatus.Replace;
+
+        var updating = rows.Where(r => Writes(r.Status) && r.ExistingId is not null).Select(r => r.ExistingId!.Value).ToList();
+        var loaded = await catalogDb.ProductVariants.Include(v => v.SelectedOptions).Where(v => updating.Contains(v.Id)).ToDictionaryAsync(v => v.Id, cancellationToken);
+        var oldParents = loaded.Values.Select(v => v.ProductId).Distinct().ToList();
+        var basePrices = await catalogDb.Products.IgnoreQueryFilters().AsNoTracking()
+            .Where(p => oldParents.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Price, cancellationToken);
+
+        foreach (var planRow in rows.Where(r => r.Status != CatalogImportRowStatus.Invalid))
+        {
+            var row = planRow.Row;
+            var label = row.Sku ?? $"row {row.RowNumber}";
+            if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
+            {
+                summary.Skipped++;
+                continue;
+            }
+
+            if (productId(row.ProductImportKey) is not { } product)
+            {
+                summary.Failed++;
+                summary.Errors.Add($"Variant '{label}': product '{row.ProductImportKey}' could not be resolved.");
+                continue;
+            }
+
+            if (Writes(planRow.Status))
+            {
+                var variant = loaded[planRow.ExistingId!.Value];
+                var before = variant.SelectedOptions.Select(o => o.OptionId).ToList();
+                var moving = variant.ProductId != product;
+                var picked = Pick(product, row, book, summary);
+                if (moving)
+                {
+                    // Without options of its own the variant keeps its choices, matched by name in the new parent's groups.
+                    if (picked.Count == 0)
+                    {
+                        picked = PickPairs(product, book.PairsOf(before).Where(p => book.Groups(product, p.Group).Count > 0), book, summary);
+                    }
+
+                    variant.MoveToProduct(product, row.PriceOverride ?? basePrices.GetValueOrDefault(variant.ProductId), row.SortOrder ?? variant.SortOrder);
+                    variant.SetOptions(picked);
+                    summary.Moved++;
+                }
+                else if (row.ReplaceOptions || row.Operation == CatalogImportOperation.Replace || CatalogImportText.Names(row.ClearFields, "VariantOptions"))
+                {
+                    variant.SetOptions(picked);
+                    if (planRow.Status == CatalogImportRowStatus.Replace)
+                    {
+                        summary.Replaced++;
+                    }
+                }
+                else if (picked.Count > 0)
+                {
+                    // Only the groups the sheet names change; the variant's other choices stay.
+                    var named = book.PairsOf(picked).Select(p => p.Group).ToHashSet();
+                    variant.SetOptions(before.Where(id => !book.PairsOf([id]).Any(p => named.Contains(p.Group))).Concat(picked));
+                }
+
+                variant.Update(
+                    variant.Sku, variant.PlanId, row.PriceOverride ?? variant.PriceOverride, row.ComparePrice ?? variant.ComparePrice,
+                    row.SortOrder ?? variant.SortOrder, variant.Status, variant.IsVisible, variant.MembershipPlanId,
+                    row.LowStockThreshold ?? variant.LowStockThreshold, variant.CostPrice, variant.MemberPrice);
+                if (CatalogImportText.Names(row.ClearFields, "Description", "AdditionalDescription"))
+                {
+                    variant.SetDescription(null, false);
+                }
+                else if (row.Description is not null && !CatalogImportText.SameHtml(variant.DescriptionHtml, row.Description))
+                {
+                    variant.SetDescription(CatalogImportText.ToHtml(row.Description), variant.ShowDescriptionInline);
+                }
+
+                ApplyRequestedVariantStatus(variant, row.Status);
+                if (planRow.Status == CatalogImportRowStatus.Updated)
+                {
+                    summary.Updated++;
+                }
+
+                continue;
+            }
+
+            var pickedOptions = Pick(product, row, book, summary);
+
+            // Sku strategy: UseImportedSku/GenerateMissingOnly-with-a-value keep the file's Sku (made unique when it is a copy of
+            // an existing one); otherwise a fresh one is generated via the same helper the manual "Generate Variants" action uses.
+            var providesOwnSku = !string.IsNullOrWhiteSpace(row.Sku) && skuStrategy != CatalogSkuStrategy.AutoGenerate;
+            var sku = providesOwnSku
+                ? (planRow.ExistingId is not null ? MakeUnique(row.Sku!, takenSkus) : row.Sku!)
+                : VariantCombinationHelper.BuildSku(product.ToString("N")[..8].ToUpperInvariant(), book.PairsOf(pickedOptions).Select(p => p.Value).ToList(), takenSkus);
+            takenSkus.Add(sku);
+
+            var created = ProductVariant.Create(product, sku, null, row.PriceOverride, row.ComparePrice, row.SortOrder ?? 0, row.LowStockThreshold ?? 5);
+            created.SetOptions(pickedOptions);
+            if (row.Description is not null)
+            {
+                created.SetDescription(CatalogImportText.ToHtml(row.Description), false);
+            }
+
+            ApplyRequestedVariantStatus(created, row.Status);
+            catalogDb.ProductVariants.Add(created);
+            if (!string.IsNullOrWhiteSpace(row.Sku))
+            {
+                skuToVariantId[row.Sku] = created.Id;
+            }
+
+            summary.Created++;
+        }
+    }
+
+    private List<Guid> Pick(Guid product, ParsedVariantRow row, ImportOptionBook book, ImportRunSummary summary) =>
+        PickPairs(
+            product,
+            row.SelectedOptionPairs is { Count: > 0 } pairs
+                ? pairs.Select(p => (p.Key, p.Value))
+                : row.SelectedOptionValues.SelectMany(value => book.PairsWithValue(product, value)),
+            book, summary);
+
+    /// <summary>The options for a set of choices. A choice in a conditional group is looked up under the option that was picked to reveal it.</summary>
+    private List<Guid> PickPairs(Guid product, IEnumerable<(string Group, string Value)> pairs, ImportOptionBook book, ImportRunSummary summary)
+    {
+        var picked = new List<Guid>();
+        var waiting = pairs.ToList();
+        int before;
+        do
+        {
+            before = waiting.Count;
+            waiting.RemoveAll(pair =>
+            {
+                var group = book.Groups(product, pair.Group).FirstOrDefault(g => g.ParentOptionId is null || picked.Contains(g.ParentOptionId.Value));
+                if (group is null)
+                {
+                    return false;
+                }
+
+                picked.Add(book.OptionIn(group.Id, pair.Value)?.Id ?? AddOption(group.Id, pair.Value, pair.Value, null, null, book, summary));
+                return true;
+            });
+        }
+        while (waiting.Count < before);
+
+        foreach (var (group, value) in waiting)
+        {
+            summary.Failed++;
+            summary.Errors.Add($"Variant option '{group}={value}': the option that reveals '{group}' is not chosen.");
+        }
+
+        return picked;
+    }
 
     private static void ApplyRequestedVariantStatus(ProductVariant variant, string? statusText)
     {
-        if (!Enum.TryParse<ProductVariantStatus>(statusText, ignoreCase: true, out var status))
+        if (!Enum.TryParse<ProductVariantStatus>(statusText, ignoreCase: true, out var status) || variant.Status == status)
         {
             return;
         }
@@ -881,112 +984,33 @@ internal sealed class ExecuteCatalogImportJobHandler(
         summary.Errors.AddRange(result.Errors);
     }
 
-    private async Task GenerateCombinatorialVariantsAsync(
-        Guid productId,
-        HashSet<string> takenSkus,
-        ImportRunSummary summary,
-        CancellationToken cancellationToken)
-    {
-        var groups = await catalogDb.ProductOptionGroups
-            .Include(g => g.Options)
-            .Where(g => g.ProductId == productId)
-            .OrderBy(g => g.SortOrder)
-            .ToListAsync(cancellationToken);
-
-        var combinations = VariantCombinationHelper.Expand(groups);
-        if (combinations.Count == 0)
-        {
-            return;
-        }
-
-        var optionLookup = groups.SelectMany(g => g.Options).ToDictionary(o => o.Id);
-
-        var existingVariants = await catalogDb.ProductVariants
-            .Include(v => v.SelectedOptions)
-            .Where(v => v.ProductId == productId && !v.IsDeleted)
-            .ToListAsync(cancellationToken);
-
-        var existingKeys = existingVariants
-            .Select(v => VariantCombinationHelper.NormalizeCombinationKey(v.SelectedOptions.Select(o => o.OptionId)))
-            .ToHashSet();
-
-        var product = await catalogDb.Products.AsNoTracking().FirstAsync(p => p.Id == productId, cancellationToken);
-        var productPrefix = productId.ToString("N")[..8].ToUpperInvariant();
-        var sortOrder = existingVariants.Count > 0 ? existingVariants.Max(v => v.SortOrder) + 1 : 0;
-
-        foreach (var combination in combinations)
-        {
-            if (!existingKeys.Add(VariantCombinationHelper.NormalizeCombinationKey(combination)))
-            {
-                continue;
-            }
-
-            var optionValues = combination.Select(id => optionLookup[id].Value).ToList();
-            var sku = VariantCombinationHelper.BuildSku(productPrefix, optionValues, takenSkus);
-            var variant = ProductVariant.Create(productId, sku, priceOverride: product.Price, sortOrder: sortOrder++);
-            variant.SetOptions(combination);
-            catalogDb.ProductVariants.Add(variant);
-            summary.Created++;
-        }
-    }
-
-    private static void ClearProductVariantFields(ProductVariant variant, IReadOnlyList<string>? clearFields)
-    {
-        foreach (var field in clearFields ?? [])
-        {
-            if (field.Trim().Equals("DESCRIPTION", StringComparison.OrdinalIgnoreCase))
-            {
-                variant.SetDescription(null, false);
-            }
-        }
-    }
-
-    private static void ClearProductFields(Product product, IReadOnlyList<string>? clearFields)
-    {
-        foreach (var field in clearFields ?? [])
-        {
-            switch (field.Trim().ToUpperInvariant())
-            {
-                case "DESCRIPTION":
-                    product.Update(product.NameAr, product.NameEn, string.Empty, string.Empty);
-                    break;
-                case "ADDITIONALDESCRIPTION":
-                    product.SetAdditionalDescription(null, null);
-                    break;
-            }
-        }
-    }
-
     /// <summary>
-    /// Applies the import file's Status column (Draft/Active/Inactive/Archived), if present and
-    /// recognized, via the product's own lifecycle methods so their transition guards still apply.
-    /// Previously parsed into <see cref="ParsedProductRow.Status"/> but never used here, so every
-    /// imported product silently stayed Draft regardless of what the file said.
+    /// Applies the sheet's Status through the product's own lifecycle methods. The plan has already refused what is not allowed
+    /// and dropped a new product's request to go live, so a product only becomes Active here when it exists and can be sold.
     /// </summary>
     private static void ApplyRequestedStatus(Product product, string? statusText)
     {
-        // An import never makes a product live: at this point its variants and prices don't exist yet, so it could
-        // not be sold. "Active" rows stay as they are and are published afterwards through the guarded publish action.
-        if (string.IsNullOrWhiteSpace(statusText)
-            || !Enum.TryParse<ProductStatus>(statusText, ignoreCase: true, out var desired)
-            || desired == ProductStatus.Active
-            || product.Status == desired)
+        if (!Enum.TryParse<ProductStatus>(statusText, ignoreCase: true, out var desired) || product.Status == desired)
         {
             return;
         }
 
         switch (desired)
         {
-            case ProductStatus.Inactive when product.Status == ProductStatus.Active:
+            case ProductStatus.Active:
+                product.Activate();
+                break;
+            case ProductStatus.Inactive:
                 product.Deactivate();
                 break;
             case ProductStatus.Archived:
                 product.Archive();
                 break;
+            case ProductStatus.Draft:
+                product.Unarchive();
+                break;
         }
     }
-
-    private static string NormalizeGroupKey(string key) => key.Trim().ToUpperInvariant();
 
     private static string MakeUnique(string baseValue, HashSet<string> taken)
     {

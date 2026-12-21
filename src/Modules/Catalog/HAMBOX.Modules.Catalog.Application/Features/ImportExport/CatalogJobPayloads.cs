@@ -20,4 +20,7 @@ public sealed record ExecuteCatalogImportJobPayload(
     string? PackagePassword,
     CatalogSkuStrategy SkuStrategy = CatalogSkuStrategy.UseImportedSku,
     IReadOnlyList<CatalogImportCorrection>? Corrections = null,
-    IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null);
+    IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null,
+    bool AllowPartial = false,
+    CatalogImportMode Mode = CatalogImportMode.Upsert,
+    string? ExpectedFingerprint = null);

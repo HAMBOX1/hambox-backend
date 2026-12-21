@@ -54,10 +54,9 @@ internal sealed class ValidateCatalogImportQueryHandler(
             return Result.Failure<CatalogImportValidationReport>(CatalogErrors.PackageParsingFailed);
         }
 
-        package = CatalogImportCorrectionApplier.Apply(package, request.Corrections);
-        package = await CatalogImportLookupResolver.ResolveAsync(package, dbContext, cancellationToken);
-
-        var plan = await CatalogImportMatcher.BuildPlanAsync(package, dbContext, request.SkuStrategy, cancellationToken);
+        // The same call the job makes, so what is shown here is what runs.
+        var plan = await CatalogImportPlanner.PlanAsync(
+            package, dbContext, request.SkuStrategy, request.Mode, request.Strategy, request.Corrections, request.RowOverrides, cancellationToken);
         var report = CatalogImportMatcher.ToReport(job.Id, job.Format, job.EntityType, plan);
 
         return Result.Success(report);

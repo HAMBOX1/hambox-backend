@@ -25,6 +25,7 @@ public static class CatalogImportCorrectionApplier
         var variants = package.Variants;
         var codes = package.Codes;
         var supplierMappings = package.SupplierMappings;
+        var prices = package.Prices;
 
         foreach (var correction in corrections)
         {
@@ -74,13 +75,66 @@ public static class CatalogImportCorrectionApplier
                     break;
 
                 case ("VariantOption", "GroupKey"):
-                    options = options.Select(r => Matches(r.GroupKey, correction)
-                        ? r with { GroupKey = correction.ToValue } : r).ToList();
+                    // A variant's choices name the group too, so both change together or the variant would point at the old name.
+                    options = Merge(options.Select(r => Matches(r.GroupKey, correction) ? r with { GroupKey = correction.ToValue } : r));
+                    variants = variants.Select(v => v with
+                    {
+                        SelectedOptionPairs = v.SelectedOptionPairs?.Select(p => Matches(p.Key, correction) ? new(correction.ToValue, p.Value) : p).ToList(),
+                    }).ToList();
+                    break;
+
+                case ("VariantOption", "Value"):
+                    options = Merge(options.Select(r => Matches(r.Value, correction)
+                        ? r with { Value = correction.ToValue, Label = r.IsDerived ? correction.ToValue : r.Label } : r));
+                    variants = variants.Select(v => v with
+                    {
+                        SelectedOptionValues = ReplaceInList(v.SelectedOptionValues, correction),
+                        SelectedOptionPairs = v.SelectedOptionPairs?.Select(p => Matches(p.Value, correction) ? new(p.Key, correction.ToValue) : p).ToList(),
+                    }).ToList();
+                    break;
+
+                case ("VariantGroup", "GroupKey"):
+                    optionGroups = optionGroups.Select(r => Matches(r.Key, correction) ? r with { Key = correction.ToValue } : r).ToList();
+                    break;
+
+                case ("Variant", "SelectedOptionPairs")
+                    when CatalogImportMatcher.ParsePair(correction.FromValue) is { } from && CatalogImportMatcher.ParsePair(correction.ToValue) is { } to:
+                    bool IsFrom(string group, string value) =>
+                        string.Equals(group, from.Group, StringComparison.OrdinalIgnoreCase) && string.Equals(value, from.Value, StringComparison.OrdinalIgnoreCase);
+                    variants = variants.Select(v => v with
+                    {
+                        SelectedOptionPairs = v.SelectedOptionPairs?.Select(p => IsFrom(p.Key, p.Value) ? new(to.Group, to.Value) : p).ToList(),
+                    }).ToList();
+                    options = Merge(options.Select(r => r.IsDerived && IsFrom(r.GroupKey, r.Value)
+                        ? r with { GroupKey = to.Group, Value = to.Value, Label = to.Value } : r));
+                    break;
+
+                case ("Product", "SKU"):
+                    products = products.Select(r => Matches(r.ParentSku, correction)
+                        ? r with { ParentSku = correction.ToValue, ImportKey = Matches(r.ImportKey, correction) ? correction.ToValue : r.ImportKey } : r).ToList();
+                    optionGroups = optionGroups.Select(r => Matches(r.ProductImportKey, correction) ? r with { ProductImportKey = correction.ToValue } : r).ToList();
+                    options = options.Select(r => Matches(r.ProductImportKey, correction) ? r with { ProductImportKey = correction.ToValue } : r).ToList();
+                    variants = variants.Select(r => Matches(r.ProductImportKey, correction) ? r with { ProductImportKey = correction.ToValue } : r).ToList();
+                    break;
+
+                case ("Category", "Slug"):
+                    categories = categories.Select(r => r with
+                    {
+                        Slug = Matches(r.Slug, correction) ? correction.ToValue : r.Slug,
+                        ParentSlug = Matches(r.ParentSlug, correction) ? correction.ToValue : r.ParentSlug,
+                    }).ToList();
+                    break;
+
+                case ("Price", "SKU"):
+                    prices = prices?.Select(r => Matches(r.Sku, correction) ? r with { Sku = correction.ToValue } : r).ToList();
                     break;
 
                 case ("Variant", "ProductImportKey"):
+                    // The groups and options read from those variant rows name the same product.
                     variants = variants.Select(r => Matches(r.ProductImportKey, correction)
                         ? r with { ProductImportKey = correction.ToValue } : r).ToList();
+                    options = Merge(options.Select(r => r.IsDerived && Matches(r.ProductImportKey, correction)
+                        ? r with { ProductImportKey = correction.ToValue } : r));
                     break;
 
                 case ("Variant", "SelectedOptionValues"):
@@ -119,8 +173,13 @@ public static class CatalogImportCorrectionApplier
             Variants = variants,
             Codes = codes,
             SupplierMappings = supplierMappings,
+            Prices = prices,
         };
     }
+
+    /// <summary>Two rows a correction makes the same become one.</summary>
+    private static IReadOnlyList<ParsedOptionRow> Merge(IEnumerable<ParsedOptionRow> options) =>
+        options.DistinctBy(o => (o.ProductImportKey.ToUpperInvariant(), o.GroupKey.ToUpperInvariant(), o.Value.ToUpperInvariant())).ToList();
 
     private static bool Matches(string? value, CatalogImportCorrection correction) =>
         string.Equals(value, correction.FromValue, StringComparison.OrdinalIgnoreCase);
@@ -131,7 +190,8 @@ public static class CatalogImportCorrectionApplier
     /// <summary>"Create category" correction: appends a new Categories row (NameEn = ToValue) if one doesn't already exist by name or slug. A no-op unless <see cref="CatalogImportCorrection.CreateNew"/> is set.</summary>
     private static IReadOnlyList<ParsedCategoryRow> EnsureCategoryCreated(IReadOnlyList<ParsedCategoryRow> categories, CatalogImportCorrection correction)
     {
-        if (!correction.CreateNew || string.IsNullOrWhiteSpace(correction.ToValue))
+        // A path ("Xbox > Games") is created level by level by CatalogImportLookupResolver.
+        if (!correction.CreateNew || string.IsNullOrWhiteSpace(correction.ToValue) || correction.ToValue.Contains('>'))
         {
             return categories;
         }
@@ -142,7 +202,7 @@ public static class CatalogImportCorrectionApplier
             return categories;
         }
 
-        return [.. categories, new ParsedCategoryRow(0, Slugify(correction.ToValue), correction.ToValue, null, null, true, 0)];
+        return [.. categories, new ParsedCategoryRow(0, Slugify(correction.ToValue), correction.ToValue, null, null, false, null)];
     }
 
     /// <summary>"Create collection" correction — same idea as <see cref="EnsureCategoryCreated"/>, but collections dedupe on Name alone (no slug).</summary>
@@ -158,7 +218,7 @@ public static class CatalogImportCorrectionApplier
             return collections;
         }
 
-        return [.. collections, new ParsedCollectionRow(0, correction.ToValue, null, null, null, null, 0)];
+        return [.. collections, new ParsedCollectionRow(0, correction.ToValue, null, null, null, null, null)];
     }
 
     private static string Slugify(string value)
