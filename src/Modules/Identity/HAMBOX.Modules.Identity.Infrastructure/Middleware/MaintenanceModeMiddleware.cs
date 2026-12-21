@@ -58,11 +58,10 @@ public sealed class MaintenanceModeMiddleware(RequestDelegate next)
 
       if (gateCode is not null)
       {
-        var role = context.User.FindFirst("role")?.Value
-            ?? context.User.FindFirst("http://schemas.microsoft.com/ws/2008/06/identity/claims/role")?.Value;
-
-        var allowed = maintenance.AllowedRoleNames.Any(r =>
-            string.Equals(r, role, StringComparison.OrdinalIgnoreCase));
+        // A user can hold several roles (e.g. Customer + DG); any one of them on the allowed list lets them through.
+        var allowed = context.User
+            .FindAll(c => c.Type is "role" or System.Security.Claims.ClaimTypes.Role)
+            .Any(c => maintenance.AllowedRoleNames.Contains(c.Value, StringComparer.OrdinalIgnoreCase));
 
         if (!allowed && context.Request.Headers.TryGetValue(BypassHeaderName, out var bypassToken))
         {
