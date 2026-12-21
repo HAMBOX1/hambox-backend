@@ -58,7 +58,9 @@ public static partial class CatalogImportMatcher
 
     public static async Task<CatalogImportPlan> BuildPlanAsync(
         ParsedCatalogPackage package, ICatalogDbContext db, CatalogSkuStrategy skuStrategy, CancellationToken cancellationToken,
-        CatalogImportMode mode = CatalogImportMode.Upsert)
+        CatalogImportMode mode = CatalogImportMode.Upsert,
+        CatalogDuplicateStrategy strategy = CatalogDuplicateStrategy.Update,
+        IReadOnlyList<CatalogImportRowOverride>? rowOverrides = null)
     {
         var warnings = new List<string>();
 
@@ -80,9 +82,13 @@ public static partial class CatalogImportMatcher
 
         // A category nobody has heard of is reported on the product's row, never created behind the admin's back. The one
         // exception is the "Uncategorized" home of a new product whose category cell is blank (which is a warning).
+        bool IsCopy(ParsedProductRow p) =>
+            p.Operation == CatalogImportOperation.Auto
+            && ((rowOverrides ?? []).LastOrDefault(o => o.EntityType == "Product" && o.RowNumber == p.RowNumber)?.Strategy ?? strategy) == CatalogDuplicateStrategy.Rename;
         var autoCreatedCategoryRows = new List<ParsedCategoryRow>();
         if (!CategoryExists(CatalogImportLookupResolver.DefaultCategorySlug)
-            && package.Products.Any(p => string.IsNullOrWhiteSpace(p.CategorySlug) && existingProducts.Match(p) is null))
+            && package.Products.Any(p => string.IsNullOrWhiteSpace(p.CategorySlug)
+                && (existingProducts.Match(p) is null || IsCopy(p))))
         {
             autoCreatedCategoryRows.Add(new ParsedCategoryRow(0, CatalogImportLookupResolver.DefaultCategorySlug, "Uncategorized", "غير مصنف", null, false, 0));
             packageCategorySlugs.Add(CatalogImportLookupResolver.DefaultCategorySlug);
@@ -276,7 +282,8 @@ public static partial class CatalogImportMatcher
         var section = await PlanProductsAsync(
             package,
             package.Products,
-            new PlanScope(db, existingProducts, categorySlugById, collectionNameById, CategoryProblem, CollectionExists, skuStrategy, mode, warnings),
+            new PlanScope(db, existingProducts, categorySlugById, collectionNameById, CategoryProblem, CollectionExists, skuStrategy, mode, warnings,
+                strategy, (rowOverrides ?? []).GroupBy(o => (o.EntityType, o.RowNumber)).ToDictionary(g => g.Key, g => g.Last().Strategy)),
             cancellationToken);
 
         // ---------- Digital codes ----------

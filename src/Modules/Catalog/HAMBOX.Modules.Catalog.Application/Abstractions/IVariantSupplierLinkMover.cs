@@ -1,6 +1,6 @@
 namespace HAMBOX.Modules.Catalog.Application.Abstractions;
 
-/// <summary>One variant being re-parented from <see cref="FromProductId"/> to <see cref="ToProductId"/> by a merge.</summary>
+/// <summary>One variant being re-parented from <see cref="FromProductId"/> to <see cref="ToProductId"/> by a merge or an import.</summary>
 public sealed record VariantMove(Guid VariantId, Guid FromProductId, Guid ToProductId);
 
 /// <summary>
@@ -13,5 +13,9 @@ public sealed record VariantMove(Guid VariantId, Guid FromProductId, Guid ToProd
 /// </summary>
 public interface IVariantSupplierLinkMover
 {
-    Task MoveAsync(IReadOnlyCollection<VariantMove> moves, CancellationToken cancellationToken);
+    /// <param name="sourcesRemain">
+    /// True when the old products stay in the catalog (a move), so their product-wide mappings keep serving the variants left
+    /// behind. False when a merge removed them, which retires those mappings.
+    /// </param>
+    Task MoveAsync(IReadOnlyCollection<VariantMove> moves, CancellationToken cancellationToken, bool sourcesRemain = false);
 }

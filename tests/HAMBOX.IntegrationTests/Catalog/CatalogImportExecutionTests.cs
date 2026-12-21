@@ -699,7 +699,155 @@ public sealed class CatalogImportExecutionTests(CatalogImportHarness harness, Xu
 
         second.AssertCompleted();
         Assert.Equal((0, 0), (second.Summary!.CreatedCount, second.Summary.UpdatedCount));
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            rows[i]["SortOrder"] = (i % 50 + 1).ToString();
+        }
+
+        clock.Restart();
+        var third = await harness.ImportAsync(CatalogImportHarness.ProductSheet([.. rows]));
+        third.AssertCompleted();
+        Assert.Equal(10_000, third.Summary!.UpdatedCount);
+        output.WriteLine($"10,000 rows updated: {clock.Elapsed.TotalSeconds:0.0}s");
         output.WriteLine($"10,000 rows: first {firstTime.TotalSeconds:0.0}s, unchanged again {secondTime.TotalSeconds:0.0}s");
         Assert.True(firstTime < TimeSpan.FromMinutes(3) && secondTime < TimeSpan.FromMinutes(1), $"{firstTime} / {secondTime}");
+    }
+
+    // ---------- "Generate new" and "Skip" follow the rules of what they really do ----------
+
+    [Fact]
+    public async Task ACopyOfAnActiveProduct_StartsAsDraft()
+    {
+        var seed = await SeedAsync();
+        var outcome = await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+            Row(("SKU", seed.ParentSku), ("NameEN", $"Copy {seed.Tag}"), ("RecordType", "Parent"), ("PrimaryCategory", ""), ("Status", "Active"))),
+            strategy: CatalogDuplicateStrategy.Rename);
+
+        outcome.AssertCompleted();
+        await using var db = harness.NewContext();
+        Assert.Equal(ProductStatus.Draft, (await db.Products.SingleAsync(p => p.NameEn == $"Copy {seed.Tag}")).Status);
+        Assert.Equal(ProductStatus.Active, (await db.Products.SingleAsync(p => p.Id == seed.ProductId)).Status);
+    }
+
+    [Fact]
+    public async Task ACopyWithoutAName_IsRefused()
+    {
+        var seed = await SeedAsync();
+        var outcome = await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+            Row(("SKU", seed.ParentSku), ("RecordType", "Parent"), ("PrimaryCategory", seed.CategorySlug), ("SortOrder", "4"))),
+            strategy: CatalogDuplicateStrategy.Rename);
+
+        Assert.Equal(CatalogPackageJobStatus.Failed, outcome.Status);
+        Assert.Contains("NameEn is required", outcome.Describe());
+    }
+
+    [Fact]
+    public async Task ACopyOfAVariant_MayNotRepeatItsOptionsUnderTheSameParent()
+    {
+        var seed = await SeedAsync();
+        var outcome = await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+            Row(("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("ParentSKU", seed.ParentSku), ("VariantOptions", "Duration=1 Month"))),
+            strategy: CatalogDuplicateStrategy.Rename);
+
+        Assert.Contains("Duplicate variant combination", outcome.Describe());
+        // The row still offers its own choice, so the admin can go back to updating it.
+        Assert.Contains(outcome.Report.Rows.Single(r => r.EntityType == "Variant").FieldIssues, i => i.IssueType == "DuplicateSku");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASkippedVariant_DoesNotCountTowardsMakingItsProductActive(bool byOperation)
+    {
+        var seed = await SeedAsync();
+        await using (var db = harness.NewContext())
+        {
+            (await db.Products.SingleAsync(p => p.Id == seed.ProductId)).Deactivate();
+            (await db.ProductVariants.Where(v => v.ProductId == seed.ProductId).ToListAsync()).ForEach(v => v.Deactivate());
+            await db.SaveChangesAsync();
+        }
+
+        var outcome = await harness.ImportAsync(
+            CatalogImportHarness.ProductSheet(
+                Row(("SKU", seed.ParentSku), ("RecordType", "Parent"), ("Status", "Active"), ("Operation", "")),
+                Row(("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("Status", "Active"), ("Operation", byOperation ? "Skip" : ""))),
+            rowOverrides: byOperation ? null : [new(3, "Variant", CatalogDuplicateStrategy.Skip)]);
+
+        Assert.Contains("can't be made Active", outcome.Describe());
+    }
+
+    [Fact]
+    public async Task Skipping_LeavesOptionsUntouchedToo()
+    {
+        var seed = await SeedAsync();
+        var before = await SnapshotAsync(seed);
+        var outcome = await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+            Row(("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("ParentSKU", seed.ParentSku), ("VariantOptions", "Duration=9 Months; Region=India"))),
+            strategy: CatalogDuplicateStrategy.Skip);
+
+        outcome.AssertCompleted();
+        Assert.Equal((0, 0), (outcome.Summary!.CreatedCount, outcome.Summary.UpdatedCount));
+        Assert.Equal(before, await SnapshotAsync(seed));
+    }
+
+    [Fact]
+    public async Task AProductWithoutASku_IsNeverMatchedByItsNameAlone()
+    {
+        var seed = await SeedAsync();
+        var outcome = await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+            Row(("SKU", ""), ("NameEN", $"Game {seed.Tag}"), ("RecordType", "Parent"), ("SortOrder", "9"))));
+
+        Assert.Equal(CatalogPackageJobStatus.Failed, outcome.Status);
+        Assert.Contains(seed.ParentSku, outcome.Describe());
+    }
+
+    [Fact]
+    public async Task AnOptionOfAConditionalGroup_NeedsTheOptionThatRevealsIt()
+    {
+        var seed = await SeedAsync();
+        var sku = $"R-{seed.Tag}";
+        var outcome = await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+            Row(("SKU", sku), ("NameEN", $"Rev {seed.Tag}"), ("RecordType", "Parent"), ("VariantGroups", "Type, Region"), ("PrimaryCategory", seed.CategorySlug),
+                ("GroupRules", "Region:Region:Optional:Type=Key")),
+            Row(("SKU", $"{sku}-1"), ("RecordType", "Variant"), ("ParentSKU", sku), ("VariantOptions", "Type=Key; Region=India")),
+            Row(("SKU", $"{sku}-2"), ("RecordType", "Variant"), ("ParentSKU", sku), ("VariantOptions", "Type=Account; Region=India"))));
+
+        Assert.Equal(CatalogPackageJobStatus.Failed, outcome.Status);
+        Assert.Contains("Type=Key", string.Join(' ', outcome.Report.Rows.Single(r => r.EntityType == "Variant" && r.Status == CatalogImportRowStatus.Invalid).Errors), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // ---------- a move takes everything that hangs on the variant with it ----------
+
+    [Fact]
+    public async Task MovingAVariant_KeepsItsCodesAndPrices_AndMovesItsSupplierLinkInstructionsAndCarts()
+    {
+        var seed = await SeedAsync();
+        var target = await SeedAsync();
+        var variantId = seed.VariantIds[0];
+        Guid codeId, instructionsId;
+        await using (var db = harness.NewContext())
+        {
+            var batch = InventoryBatch.Create(variantId, "Batch");
+            var code = DigitalInventoryCode.Create(variantId, batch.Id, $"CODE-{seed.Tag}");
+            var instructions = HAMBOX.Modules.Catalog.Domain.Instructions.ProductInstructions.CreateDraft(seed.ProductId, variantId, "How", "<p>steps</p>");
+            db.AddRange(batch, code, instructions);
+            await db.SaveChangesAsync();
+            (codeId, instructionsId) = (code.Id, instructions.Id);
+        }
+
+        var outcome = await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+            Row(("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("ParentSKU", target.ParentSku), ("VariantOptions", "Duration=12 Months"), ("Operation", "Move"))));
+
+        outcome.AssertCompleted();
+        await using var check = harness.NewContext();
+        var moved = await check.ProductVariants.SingleAsync(v => v.Id == variantId);
+        Assert.Equal((target.ProductId, (decimal?)10m, (decimal?)50m), (moved.ProductId, moved.PriceOverride, moved.ComparePrice));
+        Assert.Equal(variantId, (await check.DigitalInventoryCodes.SingleAsync(c => c.Id == codeId)).VariantId);
+        Assert.Equal(target.ProductId, (await check.ProductInstructions.SingleAsync(i => i.Id == instructionsId)).ProductId);
+        var link = Assert.Single(harness.SupplierLinks.Moves, m => m.VariantId == variantId);
+        Assert.Equal((seed.ProductId, target.ProductId), (link.FromProductId, link.ToProductId));
+        Assert.Contains((variantId, target.ProductId), harness.Relocator.Moved);
+        Assert.True(await check.InventoryAuditLogs.AnyAsync(l => l.VariantId == variantId && l.ProductId == target.ProductId));
     }
 }

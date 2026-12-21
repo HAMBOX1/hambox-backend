@@ -23,7 +23,8 @@ public static class CatalogImportPlanner
     {
         package = CatalogImportCorrectionApplier.Apply(package, corrections);
         package = await CatalogImportLookupResolver.ResolveAsync(package, db, cancellationToken, corrections);
-        var plan = await CatalogImportMatcher.BuildPlanAsync(package, db, skuStrategy, cancellationToken, mode);
+        var plan = await CatalogImportMatcher.BuildPlanAsync(
+            package, db, skuStrategy, cancellationToken, mode, strategy, rowOverrides);
         return ApplyStrategy(plan, strategy, rowOverrides ?? []);
     }
 
@@ -45,6 +46,10 @@ public static class CatalogImportPlanner
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }
 
+    /// <summary>
+    /// Skip and Rename for categories and internal categories. Products and variants resolve theirs inside the matcher, because
+    /// there the choice changes which rules a row must pass.
+    /// </summary>
     private static CatalogImportPlan ApplyStrategy(
         CatalogImportPlan plan, CatalogDuplicateStrategy strategy, IReadOnlyList<CatalogImportRowOverride> overrides)
     {
@@ -53,17 +58,19 @@ public static class CatalogImportPlanner
             .ToDictionary(g => g.Key, g => g.Last().Strategy);
 
         IReadOnlyList<CatalogImportPlanRow<TRow>> Decide<TRow>(
-            string entityType, IReadOnlyList<CatalogImportPlanRow<TRow>> rows, Func<TRow, int> rowNumber, Func<TRow, bool> isExplicit) =>
+            string entityType, IReadOnlyList<CatalogImportPlanRow<TRow>> rows, Func<TRow, int> rowNumber, Func<TRow, string> name) =>
             rows.Select(row =>
             {
-                if (row.ExistingId is null || row.Status is CatalogImportRowStatus.Invalid or CatalogImportRowStatus.Skip || isExplicit(row.Row))
+                if (row.ExistingId is null || row.Status is CatalogImportRowStatus.Invalid)
                 {
-                    return row; // new, refused, or the row itself names its operation
+                    return row;
                 }
 
                 return byRow.GetValueOrDefault((entityType, rowNumber(row.Row)), strategy) switch
                 {
                     CatalogDuplicateStrategy.Skip => row with { Status = CatalogImportRowStatus.Skip },
+                    CatalogDuplicateStrategy.Rename when string.IsNullOrWhiteSpace(name(row.Row)) =>
+                        row with { Status = CatalogImportRowStatus.Invalid, Errors = ["NameEn is required."], Changes = [] },
                     CatalogDuplicateStrategy.Rename => row with { Status = CatalogImportRowStatus.New, Changes = [] },
                     _ => row,
                 };
@@ -71,10 +78,8 @@ public static class CatalogImportPlanner
 
         return plan with
         {
-            Categories = Decide("Category", plan.Categories, r => r.RowNumber, _ => false),
-            Collections = Decide("Collection", plan.Collections, r => r.RowNumber, _ => false),
-            Products = Decide("Product", plan.Products, r => r.RowNumber, r => r.Operation != CatalogImportOperation.Auto),
-            Variants = Decide("Variant", plan.Variants, r => r.RowNumber, r => r.Operation != CatalogImportOperation.Auto),
+            Categories = Decide("Category", plan.Categories, r => r.RowNumber, r => r.NameEn),
+            Collections = Decide("Collection", plan.Collections, r => r.RowNumber, r => r.Name),
         };
     }
 }

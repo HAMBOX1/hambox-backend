@@ -13,8 +13,11 @@ nothing here is deployed until it says so.
 | 3 | Deleted SKU / slug conflicts reported on the row | Done (restore from the wizard: not started) |
 | 3 | No silent partial import; explicit approval | Done |
 | 3 | Unchanged re-import is a no-op; 10,000 rows | Done |
+| 3 | A product is never identified by its name alone; a copy ("Rename") obeys the rules of a new product; a skipped row has no effect | Done |
+| 3 | Return the persisted SKU and an outcome per row in the import result | Not started (counts, errors and new groups are returned) |
 | 3 | Conditional option groups, same value in two groups, labels round trip | Done |
-| 2 | Move variants to a new or existing parent through Excel | Done |
+| 2 | Move variants to a new or existing parent through Excel, keeping codes, prices, instructions, supplier links and carts | Done |
+| 2 | A name typed on a Variant row is ignored without a warning until variants have their own names | Open |
 | 2 | Variant's own names, categories, filters; inheritance; Detach / Attach / Split / Consolidate | Not started |
 | 4 | Bulk Edit for Products and Variants with preview | Not started |
 | 4 | Change History, Import History, undo and restore | Not started |
@@ -23,3 +26,22 @@ nothing here is deployed until it says so.
 | 7–8 | Storefront filter logic and experience | Not started |
 | 9 | Hybrid 03 navigation | Not started |
 | all | Arabic text for the import wizard and its messages | Not started |
+
+## Appendix A acceptance tests (catalog engine)
+
+Tests are in `tests/HAMBOX.IntegrationTests/Catalog/CatalogImportExecutionTests.cs` and run against SQL Server.
+
+| # | Test | Evidence |
+|---|---|---|
+| 1 | Update a parent without a duplicate | `ReimportingAProductThatAlreadyHasItsCategoriesAndOptions_Succeeds` |
+| 2–3 | Move the India variants, replace their options | `TheSpecsRegionExample_LeavesOnlyDurationOnTheNewParent` |
+| 4–5 | Ids, SKUs, codes, prices, supplier links kept on a move | `MovingAVariant_KeepsItsCodesAndPrices_AndMovesItsSupplierLinkInstructionsAndCarts`, `MovingAVariant_TakesItsSupplier_AndOnlyAMergeRetiresTheOldProductsOwnLink` |
+| 6 | Split and consolidate | Split by moving to a new parent: covered by 2–3. Dedicated operations: not started |
+| 7 | Same file twice | `ImportingTheSameNewSheetTwice_SecondTimeIsANoOp`, `ExportThenImportUnchanged_ChangesNothing` |
+| 8 | Blank cells keep values | `StatusOnlySheet_ChangesNothingButTheStatus`, `ACategorySheet_KeepsBlankCells_AppliesOrder_AndRefusesALoop` |
+| 9 | Invalid relations rejected, nothing partial | `InvalidRows_BlockTheWholeImportUnlessPartialIsApproved`, `AnOptionOfAConditionalGroup_NeedsTheOptionThatRevealsIt` |
+| 10 | English and Arabic variant names | Not started |
+| 11 | Orders, fulfilment and publication statuses kept | Statuses: covered. Orders are never written by the import; no dedicated test yet |
+| 12 | 10,000 rows | `TenThousandRows_ImportAndReimport` (create, unchanged, update) |
+
+Appendix B (filter configuration) and Appendix D (navigation): not started.

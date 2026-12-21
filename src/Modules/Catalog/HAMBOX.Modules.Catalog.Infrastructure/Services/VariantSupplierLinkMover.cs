@@ -7,7 +7,7 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Services;
 
 internal sealed class VariantSupplierLinkMover(ISuppliersDbContext suppliersDb) : IVariantSupplierLinkMover
 {
-    public async Task MoveAsync(IReadOnlyCollection<VariantMove> moves, CancellationToken cancellationToken)
+    public async Task MoveAsync(IReadOnlyCollection<VariantMove> moves, CancellationToken cancellationToken, bool sourcesRemain = false)
     {
         if (moves.Count == 0)
         {
@@ -53,9 +53,9 @@ internal sealed class VariantSupplierLinkMover(ISuppliersDbContext suppliersDb) 
             }
         }
 
-        // The originals now point at a product that no longer exists in the catalog; keep them for history
-        // but stop them taking part in routing.
-        foreach (var mapping in productWide)
+        // After a merge the originals point at a product that no longer exists in the catalog; keep them for history
+        // but stop them taking part in routing. After a move they still serve the variants that stayed.
+        foreach (var mapping in sourcesRemain ? [] : productWide)
         {
             mapping.Update(
                 mapping.ExternalProductId,

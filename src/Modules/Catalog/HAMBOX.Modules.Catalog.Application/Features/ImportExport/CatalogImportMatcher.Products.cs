@@ -40,7 +40,7 @@ public static partial class CatalogImportMatcher
         public required ILookup<(string Slug, string Name), ExistingProduct> ByCategoryAndName { get; init; }
         public required ILookup<string, ExistingProduct> ByName { get; init; }
 
-        /// <summary>By SKU when the row has one; otherwise by category and name, or by name alone when it is the only one.</summary>
+        /// <summary>By SKU when the row has one; otherwise by category and name. A name alone never identifies a product.</summary>
         public ExistingProduct? Match(ParsedProductRow row)
         {
             if (!string.IsNullOrWhiteSpace(row.ParentSku))
@@ -48,14 +48,9 @@ public static partial class CatalogImportMatcher
                 return Live.Find(row.ParentSku) is { } id ? ById[id] : null;
             }
 
-            var name = Fold(row.NameEn);
-            if (!string.IsNullOrWhiteSpace(row.CategorySlug))
-            {
-                return ByCategoryAndName[(Fold(row.CategorySlug), name)].FirstOrDefault();
-            }
-
-            var named = ByName[name].Take(2).ToList();
-            return named.Count == 1 ? named[0] : null;
+            return string.IsNullOrWhiteSpace(row.CategorySlug)
+                ? null
+                : ByCategoryAndName[(Fold(row.CategorySlug), Fold(row.NameEn))].FirstOrDefault();
         }
     }
 
@@ -97,7 +92,21 @@ public static partial class CatalogImportMatcher
         Func<string, bool> CollectionExists,
         CatalogSkuStrategy SkuStrategy,
         CatalogImportMode Mode,
-        List<string> Warnings);
+        List<string> Warnings,
+        CatalogDuplicateStrategy Strategy,
+        IReadOnlyDictionary<(string EntityType, int RowNumber), CatalogDuplicateStrategy> Overrides)
+    {
+        /// <summary>
+        /// What happens to a row that matches an existing record. It is settled before any rule runs: a copy must pass the
+        /// rules of a new record, and a skipped row must not count as if it had been applied. A row's own Operation wins.
+        /// </summary>
+        public CatalogDuplicateStrategy Decide(string entityType, int rowNumber, CatalogImportOperation operation) => operation switch
+        {
+            CatalogImportOperation.Auto => Overrides.GetValueOrDefault((entityType, rowNumber), Strategy),
+            CatalogImportOperation.Skip => CatalogDuplicateStrategy.Skip,
+            _ => CatalogDuplicateStrategy.Update,
+        };
+    }
 
     private sealed record ProductSection(
         List<CatalogImportPlanRow<ParsedProductRow>> Products,
@@ -127,7 +136,8 @@ public static partial class CatalogImportMatcher
         var fileProducts = new Dictionary<string, (string Key, bool Broken, ParsedProductRow Row)>(StringComparer.OrdinalIgnoreCase);
         foreach (var planned in productRows)
         {
-            var entry = (planned.ExistingId?.ToString() ?? $"new:{Fold(planned.Row.ImportKey)}", planned.Status == CatalogImportRowStatus.Invalid, planned.Row);
+            // A copy of an existing product is a product of its own, so its variants in the file go under the copy.
+            var entry = (planned.ExistingId is { } id && planned.Status != CatalogImportRowStatus.New ? id.ToString() : $"new:{Fold(planned.Row.ImportKey)}", planned.Status == CatalogImportRowStatus.Invalid, planned.Row);
             foreach (var name in new[] { planned.Row.ImportKey, planned.Row.ParentSku }.Where(n => !string.IsNullOrWhiteSpace(n)))
             {
                 fileProducts.TryAdd(name!.Trim(), entry);
@@ -197,13 +207,28 @@ public static partial class CatalogImportMatcher
             .ToDictionary(g => g.Key, g => g.Select(x => Fold(x.Key)).ToHashSet());
 
         var variants = package.Variants.Select(v => FillParent(v, variantBySku)).ToList();
-        var optionInput = WithVariantOptions(package.Options, variants);
+        // A skipped variant row leaves nothing behind, so the options read from it are left out as well.
+        bool Skipped(ParsedVariantRow v) =>
+            v.Sku is { Length: > 0 } sku && variantBySku.ContainsKey(sku)
+            && scope.Decide("Variant", v.RowNumber, v.Operation) == CatalogDuplicateStrategy.Skip;
+        var skippedRows = variants.Where(Skipped).Select(v => v.RowNumber).ToHashSet();
+        var skippedProducts = productRows
+            .Where(p => p.Status == CatalogImportRowStatus.Skip && p.ExistingId is not null)
+            .Select(p => p.ExistingId!.Value.ToString()).ToHashSet();
+        var optionInput = WithVariantOptions(
+            package.Options.Where(o => !(o.IsDerived && skippedRows.Contains(o.RowNumber))).ToList(),
+            variants.Where(v => !Skipped(v)).ToList());
         var optionsInFile = optionInput
             .Select(o => (ProductKey(o.ProductImportKey) ?? string.Empty, Fold(o.GroupKey), Fold(o.Value)))
             .ToHashSet();
         var groupsInFile = package.OptionGroups
             .Select(g => (ProductKey(g.ProductImportKey) ?? string.Empty, Fold(g.Key)))
             .ToHashSet();
+
+        // For each group name of a product, the options that reveal it ("GROUP=VALUE"), or "" when it is always asked.
+        var revealedBy = existingGroups
+            .GroupBy(g => (g.ProductId.ToString(), Fold(g.Key)))
+            .ToDictionary(g => g.Key, g => g.Select(ParentOf).ToHashSet());
 
         var groupRows = new List<CatalogImportPlanRow<ParsedOptionGroupRow>>();
         var seenGroups = new HashSet<(string, string, string)>();
@@ -268,6 +293,18 @@ public static partial class CatalogImportMatcher
                 continue;
             }
 
+            if (skippedProducts.Contains(key!))
+            {
+                groupRows.Add(new(row, CatalogImportRowStatus.Skip, match?.Id, [], [], []));
+                continue;
+            }
+
+            if (match is null)
+            {
+                revealedBy.TryAdd((key!, Fold(row.Key)), []);
+                revealedBy[(key!, Fold(row.Key))].Add(parent is { } reveal ? $"{Fold(reveal.Group)}={Fold(reveal.Value)}" : string.Empty);
+            }
+
             if (row.IsRequired && string.IsNullOrWhiteSpace(row.ParentKey) && match is null)
             {
                 requiredRoots.TryAdd(key!, []);
@@ -330,6 +367,12 @@ public static partial class CatalogImportMatcher
             }
 
             validPairs.Add((key!, Fold(row.GroupKey), Fold(row.Value)));
+            if (!row.IsDerived && skippedProducts.Contains(key!))
+            {
+                optionRows.Add(new(row, CatalogImportRowStatus.Skip, null, [], [], []));
+                continue;
+            }
+
             var match = groupsByProduct[(key!, Fold(row.GroupKey))]
                 .SelectMany(g => optionsByGroup[g.Id])
                 .FirstOrDefault(o => Fold(o.Value) == Fold(row.Value));
@@ -345,7 +388,7 @@ public static partial class CatalogImportMatcher
         }
 
         var variantRows = PlanVariantRows(
-            variants, scope, variantBySku, existingVariants, ProductKey, ProductMissing, PairOf, validGroups, validPairs, requiredRoots, fileProducts);
+            variants, scope, variantBySku, existingVariants, ProductKey, ProductMissing, PairOf, validGroups, validPairs, requiredRoots, revealedBy, fileProducts);
         CheckActivation(productRows, variantRows, existingVariants, ProductKey, id => index.ById[id].Price);
 
         return new ProductSection(
@@ -370,7 +413,15 @@ public static partial class CatalogImportMatcher
             var row = original;
             var errors = new List<string>();
             var issues = new List<CatalogImportFieldIssue>();
-            var existing = index.Match(row);
+            var found = index.Match(row);
+            var decision = scope.Decide("Product", row.RowNumber, row.Operation);
+            if (found is not null && decision == CatalogDuplicateStrategy.Skip)
+            {
+                result.Add(new(row, CatalogImportRowStatus.Skip, found.Id, [], [], []));
+                continue;
+            }
+
+            var existing = decision == CatalogDuplicateStrategy.Rename ? null : found;
             var hasSku = !string.IsNullOrWhiteSpace(row.ParentSku);
 
             InvalidOperation(errors, row.InvalidOperation);
@@ -483,16 +534,17 @@ public static partial class CatalogImportMatcher
                     issues.Add(new("SKU", row.ParentSku!, "UnknownParentSku"));
                 }
             }
-            else if (existing is null && string.IsNullOrWhiteSpace(row.CategorySlug) && index.ByName[Fold(row.NameEn)].Skip(1).Any())
+            else if (found is null && string.IsNullOrWhiteSpace(row.CategorySlug) && index.ByName[Fold(row.NameEn)].Take(3).ToList() is { Count: > 0 } named)
             {
-                errors.Add($"More than one product is called '{row.NameEn}'. Add its SKU so the right one is updated.");
+                errors.Add(
+                    $"A product called '{row.NameEn}' already exists. Add its SKU to update it ({string.Join(", ", named.Select(p => p.ParentSku ?? CatalogProductLookup.ShortCode(p.Id)))}), or a new SKU to create another.");
             }
 
             ModeProblem(errors, scope.Mode, existing is not null, $"Product '{row.ParentSku ?? row.NameEn}'");
 
             if (errors.Count > 0)
             {
-                result.Add(new(row, CatalogImportRowStatus.Invalid, existing?.Id, errors, issues));
+                result.Add(new(row, CatalogImportRowStatus.Invalid, found?.Id, errors, issues));
                 continue;
             }
 
@@ -510,18 +562,12 @@ public static partial class CatalogImportMatcher
                     row = row with { CategorySlug = CatalogImportLookupResolver.DefaultCategorySlug };
                 }
 
-                if (index.ByName[Fold(row.NameEn)].FirstOrDefault() is { } lookalike)
+                if (found is null && index.ByName[Fold(row.NameEn)].FirstOrDefault() is { } lookalike)
                 {
                     lookalikes.Add($"'{row.NameEn}' ({lookalike.ParentSku ?? CatalogProductLookup.ShortCode(lookalike.Id)})");
                 }
 
-                result.Add(new(row, CatalogImportRowStatus.New, null, [], []));
-                continue;
-            }
-
-            if (row.Operation == CatalogImportOperation.Skip)
-            {
-                result.Add(new(row, CatalogImportRowStatus.Skip, existing.Id, [], [], []));
+                result.Add(new(row, CatalogImportRowStatus.New, found?.Id, [], []));
                 continue;
             }
 
@@ -610,6 +656,7 @@ public static partial class CatalogImportMatcher
         IReadOnlySet<(string, string)> validGroups,
         IReadOnlySet<(string, string, string)> validPairs,
         IReadOnlyDictionary<string, HashSet<string>> requiredRoots,
+        IReadOnlyDictionary<(string, string), HashSet<string>> revealedBy,
         IReadOnlyDictionary<string, (string Key, bool Broken, ParsedProductRow Row)> fileProducts)
     {
         var index = scope.Products;
@@ -626,7 +673,19 @@ public static partial class CatalogImportMatcher
             var errors = new List<string>();
             var issues = new List<CatalogImportFieldIssue>();
             var hasSku = !string.IsNullOrWhiteSpace(row.Sku);
-            var existing = hasSku && scope.SkuStrategy != CatalogSkuStrategy.AutoGenerate ? variantBySku.GetValueOrDefault(row.Sku!) : null;
+            var found = hasSku && scope.SkuStrategy != CatalogSkuStrategy.AutoGenerate ? variantBySku.GetValueOrDefault(row.Sku!) : null;
+            var decision = scope.Decide("Variant", row.RowNumber, row.Operation);
+            if (found is not null)
+            {
+                issues.Add(new("Sku", row.Sku!, "DuplicateSku")); // lets the admin choose Update / Generate new / Skip for this row
+                if (decision == CatalogDuplicateStrategy.Skip)
+                {
+                    result.Add(new(row, CatalogImportRowStatus.Skip, found.Id, [], issues, []));
+                    continue;
+                }
+            }
+
+            var existing = decision == CatalogDuplicateStrategy.Rename ? null : found;
 
             InvalidOperation(errors, row.InvalidOperation);
             if (!hasSku && scope.SkuStrategy == CatalogSkuStrategy.UseImportedSku)
@@ -734,6 +793,19 @@ public static partial class CatalogImportMatcher
                 errors.Add($"VariantOptions must give a value for: {string.Join(", ", missing.Select(m => m.ToLowerInvariant()))}.");
             }
 
+            if (optionsChanged && target is not null && errors.Count == 0)
+            {
+                foreach (var (group, value) in final)
+                {
+                    if (revealedBy.TryGetValue((target, group), out var reveals) && !reveals.Contains(string.Empty)
+                        && !final.Any(p => reveals.Contains($"{p.Group}={p.Value}")))
+                    {
+                        errors.Add(
+                            $"Option '{group}={value}' only applies when {string.Join(" or ", reveals.Order(StringComparer.Ordinal))} is chosen. Correct VariantOptions, and set ReplaceOptions to Yes if the variant should drop its old options.");
+                    }
+                }
+            }
+
             // ---------- status ----------
             var fileProduct = row.ProductImportKey is { Length: > 0 } reference && fileProducts.TryGetValue(reference.Trim(), out var inFile) ? inFile.Row : null;
             var targetPrice = fileProduct?.Price ?? (Guid.TryParse(target, out var targetId) ? index.ById.GetValueOrDefault(targetId)?.Price : null);
@@ -761,17 +833,11 @@ public static partial class CatalogImportMatcher
 
             if (errors.Count > 0)
             {
-                result.Add(new(row, CatalogImportRowStatus.Invalid, existing?.Id, errors, issues));
+                result.Add(new(row, CatalogImportRowStatus.Invalid, found?.Id, errors, issues));
                 continue;
             }
 
             membershipLinks += row.MembershipPlanId is not null && existing is null ? 1 : 0;
-            if (row.Operation == CatalogImportOperation.Skip)
-            {
-                result.Add(new(row, CatalogImportRowStatus.Skip, existing!.Id, [], [], []));
-                continue;
-            }
-
             if (final.Count == 0 && optionsChanged)
             {
                 scope.Warnings.Add($"Variant '{row.Sku}': no selected options; the row was imported without variant options.");
@@ -785,7 +851,7 @@ public static partial class CatalogImportMatcher
 
             if (existing is null)
             {
-                result.Add(new(row, CatalogImportRowStatus.New, null, [], []));
+                result.Add(new(row, CatalogImportRowStatus.New, found?.Id, [], issues));
                 continue;
             }
 
@@ -829,7 +895,7 @@ public static partial class CatalogImportMatcher
             var status = moving ? CatalogImportRowStatus.Move
                 : row.Operation == CatalogImportOperation.Replace || (replacing && changes.Any(c => c.Field == "Options")) ? CatalogImportRowStatus.Replace
                 : StatusOf(true, changes);
-            result.Add(new(row, status, existing.Id, [], [new CatalogImportFieldIssue("Sku", row.Sku!, "DuplicateSku")], changes));
+            result.Add(new(row, status, existing.Id, [], issues, changes));
         }
 
         // ---------- two sellable variants of one product may not offer the same choice, whichever order the rows come in ----------
@@ -890,15 +956,15 @@ public static partial class CatalogImportMatcher
     {
         var asked = products
             .Select((row, position) => (row, position))
-            .Where(x => x.row.ExistingId is not null && x.row.Changes?.Any(c => c.Field == "Status" && Fold(c.After) == "ACTIVE") == true)
+            .Where(x => x.row.ExistingId is not null && x.row.Status != CatalogImportRowStatus.New && x.row.Changes?.Any(c => c.Field == "Status" && Fold(c.After) == "ACTIVE") == true)
             .ToList();
         if (asked.Count == 0)
         {
             return;
         }
 
-        var planned = variants.Where(v => v.Status != CatalogImportRowStatus.Invalid).ToList();
-        var inFile = planned.Where(v => v.ExistingId is not null).ToDictionary(v => v.ExistingId!.Value);
+        var planned = variants.Where(v => v.Status is not (CatalogImportRowStatus.Invalid or CatalogImportRowStatus.Skip)).ToList();
+        var inFile = planned.Where(v => v.ExistingId is not null && v.Status != CatalogImportRowStatus.New).ToDictionary(v => v.ExistingId!.Value);
         var sellable = new Dictionary<string, bool>();
         foreach (var variant in existingVariants)
         {
@@ -906,7 +972,7 @@ public static partial class CatalogImportMatcher
             Add(change is null ? variant.ProductId.ToString() : productKey(change.ProductImportKey)!, change?.Status ?? variant.Status.ToString(), change?.PriceOverride ?? variant.PriceOverride);
         }
 
-        foreach (var row in planned.Where(v => v.ExistingId is null).Select(v => v.Row))
+        foreach (var row in planned.Where(v => v.Status == CatalogImportRowStatus.New).Select(v => v.Row))
         {
             Add(productKey(row.ProductImportKey)!, row.Status, row.PriceOverride);
         }

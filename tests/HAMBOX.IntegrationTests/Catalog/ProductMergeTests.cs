@@ -233,7 +233,7 @@ public sealed class ProductMergeTests : IAsyncLifetime
     {
         public List<VariantMove> Moves { get; } = [];
 
-        public Task MoveAsync(IReadOnlyCollection<VariantMove> moves, CancellationToken cancellationToken)
+        public Task MoveAsync(IReadOnlyCollection<VariantMove> moves, CancellationToken cancellationToken, bool sourcesRemain = false)
         {
             Moves.AddRange(moves);
             return Task.CompletedTask;

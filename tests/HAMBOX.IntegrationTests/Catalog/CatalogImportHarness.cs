@@ -64,6 +64,21 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         return stream.ToArray();
     }
 
+    /// <summary>What the last imports told Suppliers and Commerce about moved variants.</summary>
+    internal ProductMergeTests.RecordingSupplierLinkMover SupplierLinks { get; } = new();
+
+    internal ProductMergeTests.RecordingRelocator Relocator { get; } = new();
+
+    private sealed class CatalogTransaction(CatalogDbContext db) : ICatalogSuppliersTransactionService
+    {
+        public async Task ExecuteAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await action(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+    }
+
     public async Task<ImportOutcome> ImportAsync(
         byte[] file,
         CatalogImportEntityType entityType = CatalogImportEntityType.Products,
@@ -106,7 +121,8 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         {
             await using var db = NewContext();
             var handler = new ExecuteCatalogImportJobHandler(
-                new JsonJobSerializer(), db, null!, null!, _files, parser, null!, null!);
+                new JsonJobSerializer(), db, null!, new CatalogTransaction(db), _files, parser, null!, null!, SupplierLinks, Relocator,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<ExecuteCatalogImportJobHandler>.Instance);
             var payload = new ExecuteCatalogImportJobPayload(
                 jobId, strategy, new CatalogPackageOptions(), null, Corrections: corrections, RowOverrides: rowOverrides, AllowPartial: allowPartial, Mode: mode,
                 ExpectedFingerprint: checkFingerprint ? report.Fingerprint : null);
@@ -195,7 +211,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
 
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<Stream> OpenReadAsync(string storageKey, CancellationToken cancellationToken = default) =>
-            Task.FromResult<Stream>(new MemoryStream(_content[storageKey]));
+            Task.FromResult<Stream>(new MemoryStream(_content.GetValueOrDefault(storageKey, [])));
         public bool IsAllowedContentType(string contentType) => true;
     }
 

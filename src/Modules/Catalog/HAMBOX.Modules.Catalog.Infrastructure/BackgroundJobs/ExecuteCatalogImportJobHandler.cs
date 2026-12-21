@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using HAMBOX.Application.Abstractions;
 using HAMBOX.Application.BackgroundJobs;
+using HAMBOX.Application.Variants;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 using HAMBOX.Modules.Catalog.Application.Features.Inventory;
@@ -17,6 +18,7 @@ using HAMBOX.Infrastructure.Currency;
 using HAMBOX.Modules.Suppliers.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs;
 
@@ -36,7 +38,10 @@ internal sealed class ExecuteCatalogImportJobHandler(
     IFileStorage fileStorage,
     ICatalogImportParser parser,
     ICatalogPackageSecretProtector secretProtector,
-    CurrencyExchangeRateService exchangeRates)
+    CurrencyExchangeRateService exchangeRates,
+    IVariantSupplierLinkMover supplierLinks,
+    ICommerceVariantRelocator commerceRelocator,
+    ILogger<ExecuteCatalogImportJobHandler> logger)
     : BackgroundJobHandlerBase<ExecuteCatalogImportJobPayload>(serializer)
 {
     public override string JobType => CatalogJobTypes.ImportPackage;
@@ -82,7 +87,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
             var options = job.EntityType == CatalogImportEntityType.Codes
                 ? payload.Options with { IncludeDigitalCodes = true, IncludeVariants = true }
                 : payload.Options;
-            var hasSupplierWrites = options.IncludeSuppliers && plan.SupplierMappings.Count > 0;
+            var hasSupplierWrites = (options.IncludeSuppliers && plan.SupplierMappings.Count > 0)
+                || plan.Variants.Any(v => v.Status == CatalogImportRowStatus.Move);
 
             async Task RunAsync(CancellationToken ct)
             {
@@ -93,6 +99,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         $"{summary.Failed} row{(summary.Failed == 1 ? " has" : "s have")} errors, so nothing was imported. Fix them, or approve importing only the valid rows. "
                         + string.Join(" ", summary.Errors.Take(5)));
                 }
+
+                await MoveLinkedRecordsAsync(summary.Moves, ct);
 
                 // Saved in the same transaction: the job is marked done exactly when its changes are.
                 job.MarkCompleted(null, null, JsonSerializer.Serialize(new CatalogPackageSummary(
@@ -120,6 +128,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 }
             }
 
+            await RelocateCartsAsync(summary.Moves);
             await context.ReportProgressAsync(100, cancellationToken);
         }
         catch (Exception ex)
@@ -133,6 +142,43 @@ internal sealed class ExecuteCatalogImportJobHandler(
             if (ex is not CatalogImportBlockedException)
             {
                 throw;
+            }
+        }
+    }
+
+    /// <summary>
+    /// What else names the old product of a moved variant follows it, in the same transaction: supplier routing looks a
+    /// variant up by product, so a mapping left behind would stop its delivery.
+    /// </summary>
+    private async Task MoveLinkedRecordsAsync(IReadOnlyList<VariantMove> moves, CancellationToken cancellationToken)
+    {
+        if (moves.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var move in moves)
+        {
+            await catalogDb.ProductInstructions
+                .Where(i => i.VariantId == move.VariantId)
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.ProductId, move.ToProductId), cancellationToken);
+        }
+
+        await supplierLinks.MoveAsync(moves, cancellationToken, sourcesRemain: true);
+    }
+
+    /// <summary>Carts and alerts are operational, not catalog data: the import has committed, so a failure here is logged and can be repeated.</summary>
+    private async Task RelocateCartsAsync(IReadOnlyList<VariantMove> moves)
+    {
+        foreach (var move in moves)
+        {
+            try
+            {
+                await commerceRelocator.MoveVariantAsync(move.VariantId, move.ToProductId, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Import moved variant {VariantId} but could not update its cart/alert rows", move.VariantId);
             }
         }
     }
@@ -409,7 +455,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
             job.ReportProgress(60);
             await context.ReportProgressAsync(60, cancellationToken);
-            await ApplyVariantsAsync(plan.Variants, skuStrategy, ProductId, catalogOptions, skuToVariantId, takenSkus, summary, cancellationToken);
+            await ApplyVariantsAsync(plan.Variants, skuStrategy, job.CreatedBy, ProductId, catalogOptions, skuToVariantId, takenSkus, summary, cancellationToken);
             await catalogDb.SaveChangesAsync(cancellationToken);
         }
 
@@ -685,8 +731,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
         // A conditional group needs the option that reveals it, and an option needs its group, so the two are taken in turns
         // until neither moves any more.
-        var groups = plan.OptionGroups.Where(r => r.Status != CatalogImportRowStatus.Invalid).ToList();
-        var values = plan.Options.Where(r => r.Status != CatalogImportRowStatus.Invalid).ToList();
+        var groups = plan.OptionGroups.Where(r => r.Status is not (CatalogImportRowStatus.Invalid or CatalogImportRowStatus.Skip)).ToList();
+        var values = plan.Options.Where(r => r.Status is not (CatalogImportRowStatus.Invalid or CatalogImportRowStatus.Skip)).ToList();
         int before;
         do
         {
@@ -790,6 +836,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
     private async Task ApplyVariantsAsync(
         IReadOnlyList<CatalogImportPlanRow<ParsedVariantRow>> rows,
         CatalogSkuStrategy skuStrategy,
+        string? performedBy,
         Func<string, Guid?> productId,
         ImportOptionBook book,
         Dictionary<string, Guid> skuToVariantId,
@@ -832,7 +879,13 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 var variant = loaded[planRow.ExistingId!.Value];
                 var before = variant.SelectedOptions.Select(o => o.OptionId).ToList();
                 var moving = variant.ProductId != product;
+                var failedBefore = summary.Failed;
                 var picked = Pick(product, row, book, summary);
+                if (summary.Failed > failedBefore)
+                {
+                    continue; // never save a variant with only some of its options
+                }
+
                 if (moving)
                 {
                     // Without options of its own the variant keeps its choices, matched by name in the new parent's groups.
@@ -841,6 +894,15 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         picked = PickPairs(product, book.PairsOf(before).Where(p => book.Groups(product, p.Group).Count > 0), book, summary);
                     }
 
+                    if (summary.Failed > failedBefore)
+                    {
+                        continue;
+                    }
+
+                    summary.Moves.Add(new VariantMove(variant.Id, variant.ProductId, product));
+                    catalogDb.InventoryAuditLogs.Add(InventoryAuditLog.Create(
+                        InventoryAuditAction.VariantUpdated, productId: product, variantId: variant.Id, performedByUserId: performedBy,
+                        details: $"Moved from product {variant.ProductId} by import"));
                     variant.MoveToProduct(product, row.PriceOverride ?? basePrices.GetValueOrDefault(variant.ProductId), row.SortOrder ?? variant.SortOrder);
                     variant.SetOptions(picked);
                     summary.Moved++;
@@ -882,7 +944,13 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 continue;
             }
 
+            var failedCount = summary.Failed;
             var pickedOptions = Pick(product, row, book, summary);
+            if (summary.Failed > failedCount)
+            {
+                continue;
+            }
+
 
             // Sku strategy: UseImportedSku/GenerateMissingOnly-with-a-value keep the file's Sku (made unique when it is a copy of
             // an existing one); otherwise a fresh one is generated via the same helper the manual "Generate Variants" action uses.
@@ -1034,5 +1102,6 @@ internal sealed class ExecuteCatalogImportJobHandler(
         public int Failed { get; set; }
         public List<string> Errors { get; } = [];
         public List<string> NewVariantGroups { get; } = [];
+        public List<VariantMove> Moves { get; } = [];
     }
 }

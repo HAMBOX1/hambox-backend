@@ -78,6 +78,32 @@ public sealed class SupplierFulfillmentConcurrencyTests : IAsyncLifetime
     /// isolation, proving the DB-level guard exists at all, before Task 2's end-to-end test exercises
     /// it through the real service.
     /// </summary>
+    [Theory]
+    [InlineData(true, SupplierMappingStatus.Active)]
+    [InlineData(false, SupplierMappingStatus.Inactive)]
+    public async Task MovingAVariant_TakesItsSupplier_AndOnlyAMergeRetiresTheOldProductsOwnLink(bool sourcesRemain, SupplierMappingStatus expected)
+    {
+        var (supplierId, _, _, _) = await SeedFulfillmentAsync();
+        Guid from = Guid.NewGuid(), to = Guid.NewGuid(), variant = Guid.NewGuid(), productWideId;
+        await using (var db = CreateContext())
+        {
+            var productWide = SupplierProductMapping.Create(supplierId, from, "EXT-1", null, null, 5m, "USD", 1);
+            productWideId = productWide.Id;
+            db.SupplierProductMappings.Add(productWide);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = CreateContext())
+        {
+            await new HAMBOX.Modules.Catalog.Infrastructure.Services.VariantSupplierLinkMover(db)
+                .MoveAsync([new HAMBOX.Modules.Catalog.Application.Abstractions.VariantMove(variant, from, to)], CancellationToken.None, sourcesRemain);
+        }
+
+        await using var check = CreateContext();
+        Assert.Equal("EXT-1", (await check.SupplierProductMappings.SingleAsync(m => m.InternalProductVariantId == variant && m.InternalProductId == to)).ExternalProductId);
+        Assert.Equal(expected, (await check.SupplierProductMappings.SingleAsync(m => m.Id == productWideId)).Status);
+    }
+
     [Fact]
     public async Task Claim_UnderRealSqlServerConcurrentConnections_ExactlyOneWorkerWins()
     {
