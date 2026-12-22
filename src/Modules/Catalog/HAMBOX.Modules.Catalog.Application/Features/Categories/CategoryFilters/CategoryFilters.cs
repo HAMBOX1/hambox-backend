@@ -1,6 +1,7 @@
 using HAMBOX.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Domain.Categories;
+using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Filters;
 using HAMBOX.SharedKernel.Results;
 using MediatR;
@@ -8,7 +9,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.Categories.CategoryFilters;
 
-/// <summary>One filter the admin has put on a category's list.</summary>
+/// <summary>
+/// One filter the admin has put on a category's list. <paramref name="ProductCount"/> is how many products of the category and of
+/// those below it use it, themselves or in one of their variants, whatever their status; <paramref name="PublishedCount"/> of them are published.
+/// </summary>
 public sealed record CategoryFilterItemDto(
     string GroupKey,
     string DefaultName,
@@ -17,7 +21,8 @@ public sealed record CategoryFilterItemDto(
     bool IsVisible,
     int ProductCount,
     string? DependsOnGroupKey,
-    IReadOnlyList<string> DependsOnValues);
+    IReadOnlyList<string> DependsOnValues,
+    int PublishedCount = 0);
 
 /// <summary>One option value of a filter group (used to pick the values another filter depends on).</summary>
 public sealed record FilterGroupValueDto(string Value, string Label);
@@ -25,8 +30,8 @@ public sealed record FilterGroupValueDto(string Value, string Label);
 /// <summary>Every value a filter group has across the catalog.</summary>
 public sealed record FilterGroupValuesDto(string GroupKey, IReadOnlyList<FilterGroupValueDto> Values);
 
-/// <summary>An option group that can still be added to the list.</summary>
-public sealed record AvailableFilterGroupDto(string GroupKey, string DefaultName, int ProductCount);
+/// <summary>An option group that can still be added to the list. Its counts are those of <see cref="CategoryFilterItemDto"/>.</summary>
+public sealed record AvailableFilterGroupDto(string GroupKey, string DefaultName, int ProductCount, int PublishedCount = 0);
 
 public sealed record CategoryFilterConfigDto(
     Guid CategoryId,
@@ -162,21 +167,27 @@ internal sealed class GetCategoryFilterConfigQueryHandler(ICatalogDbContext db)
             }
         }
 
-        // Option groups present on the products of this category (or on every product, for the default list),
-        // so the admin sees which filters are actually relevant here.
+        // Who uses each filter here (everywhere, for the default list), so the admin sees which ones matter to this category.
         var productScope = db.Products.AsNoTracking().AsQueryable();
         if (!isDefault)
         {
-            var categoryId = request.CategoryId;
+            var scope = await CategoryFilterResolver.DescendantScopeAsync(db, request.CategoryId, cancellationToken);
             productScope = productScope.Where(p =>
-                p.CategoryId == categoryId || p.AdditionalCategories.Any(pc => pc.CategoryId == categoryId));
+                scope.Contains(p.CategoryId) || p.AdditionalCategories.Any(pc => scope.Contains(pc.CategoryId)));
         }
 
-        var usage = await db.ProductOptionGroups.AsNoTracking()
-            .Where(g => productScope.Any(p => p.Id == g.ProductId))
-            .GroupBy(g => g.Key)
-            .Select(g => new { Key = g.Key, Name = g.Max(x => x.DisplayName)!, Products = g.Select(x => x.ProductId).Distinct().Count() })
-            .ToListAsync(cancellationToken);
+        var answers = db.ProductFilterValues.AsNoTracking().Select(t => new { t.FilterId, t.ProductId })
+            .Union(from own in db.VariantFilterValues.AsNoTracking()
+                join variant in db.ProductVariants.AsNoTracking() on own.VariantId equals variant.Id
+                where !variant.IsDeleted
+                select new { own.FilterId, variant.ProductId });
+        var uses = db.ProductOptionGroups.AsNoTracking().Select(g => new { g.Key, g.ProductId })
+            .Union(answers.Join(db.FilterDefinitions.AsNoTracking(), t => t.FilterId, d => d.Id, (t, d) => new { d.Key, t.ProductId }));
+        var usageByKey = await uses
+            .Join(productScope, u => u.ProductId, p => p.Id, (u, p) => new { u.Key, Published = p.Status == ProductStatus.Active })
+            .GroupBy(u => u.Key)
+            .Select(g => new { Key = g.Key, Products = g.Count(), Published = g.Sum(x => x.Published ? 1 : 0) })
+            .ToDictionaryAsync(u => u.Key, cancellationToken);
 
         var allGroups = (await db.ProductOptionGroups.AsNoTracking()
                 .GroupBy(g => g.Key)
@@ -184,19 +195,8 @@ internal sealed class GetCategoryFilterConfigQueryHandler(ICatalogDbContext db)
                 .ToListAsync(cancellationToken))
             .Concat((await db.FilterDefinitions.AsNoTracking().Where(d => d.IsActive).ToListAsync(cancellationToken))
                 .Select(d => new { Key = d.Key, Name = d.NameEn }))
+            .DistinctBy(g => g.Key)
             .ToList();
-        var customUsage = await db.ProductFilterValues.AsNoTracking()
-            .Join(db.FilterDefinitions.AsNoTracking(), pf => pf.FilterId, d => d.Id, (pf, d) => new { d.Key, pf.ProductId })
-            .Where(x => productScope.Any(p => p.Id == x.ProductId))
-            .GroupBy(x => x.Key)
-            .Select(g => new { Key = g.Key, Products = g.Select(x => x.ProductId).Distinct().Count() })
-            .ToListAsync(cancellationToken);
-        foreach (var u in customUsage)
-        {
-            usage.Add(new { Key = u.Key, Name = u.Key, Products = u.Products });
-        }
-
-        var usageByKey = usage.ToDictionary(u => u.Key, u => u);
         var nameByKey = allGroups.ToDictionary(g => g.Key, g => g.Name);
 
         var items = rows
@@ -208,13 +208,14 @@ internal sealed class GetCategoryFilterConfigQueryHandler(ICatalogDbContext db)
                 r.IsVisible,
                 usageByKey.TryGetValue(r.GroupKey, out var u) ? u.Products : 0,
                 r.DependsOnGroupKey,
-                r.GetDependsOnValues()))
+                r.GetDependsOnValues(),
+                usageByKey.TryGetValue(r.GroupKey, out var live) ? live.Published : 0))
             .ToList();
 
         var listed = items.Select(i => i.GroupKey).ToHashSet();
         var available = allGroups
             .Where(g => !listed.Contains(g.Key))
-            .Select(g => new AvailableFilterGroupDto(g.Key, g.Name, usageByKey.TryGetValue(g.Key, out var u) ? u.Products : 0))
+            .Select(g => new AvailableFilterGroupDto(g.Key, g.Name, usageByKey.TryGetValue(g.Key, out var u) ? u.Products : 0, u?.Published ?? 0))
             .OrderByDescending(g => g.ProductCount)
             .ThenBy(g => g.DefaultName, StringComparer.OrdinalIgnoreCase)
             .ToList();
