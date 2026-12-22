@@ -83,6 +83,7 @@ internal sealed class CatalogBulkEditor(
         public Dictionary<Guid, decimal> OldProductPrices { get; } = [];
         public ILookup<(Guid Product, Guid Filter), ProductFilterValue> FilterRows { get; set; } = null!;
         public Dictionary<string, FilterDefinition> Filters { get; } = [];
+        public ILookup<Guid, ProductOptionGroup> OptionGroups { get; set; } = null!;
         public List<(ProductVariant Variant, FulfillmentMode Previous)> DeliveryChanges { get; } = [];
         public List<CatalogChange> Changes { get; set; } = [];
         public IEnumerable<Target> Targets => ProductTargets.Concat(VariantTargets);
@@ -243,6 +244,7 @@ internal sealed class CatalogBulkEditor(
         var fields = request.Changes.Select(c => c.Field).ToHashSet();
         var products = new Dictionary<Guid, Product>();
         var variants = new List<ProductVariant>();
+        var groups = new List<ProductOptionGroup>();
         foreach (var ids in parents.Chunk(1000))
         {
             await HoldAsync(ids, cancellationToken);
@@ -262,13 +264,27 @@ internal sealed class CatalogBulkEditor(
                 products[product.Id] = product;
             }
 
-            variants.AddRange(await db.ProductVariants.AsTracking().Where(v => ids.Contains(v.ProductId) && !v.IsDeleted).ToListAsync(cancellationToken));
+            var children = db.ProductVariants.AsTracking().AsSplitQuery().Where(v => ids.Contains(v.ProductId) && !v.IsDeleted);
+            if (variantIds.Count > 0)
+            {
+                children = fields.Contains(BulkEditFields.AdditionalCategories) ? children.Include(v => v.Categories) : children;
+                children = fields.Contains(BulkEditFields.InternalCategories) ? children.Include(v => v.Collections) : children;
+                children = fields.Contains(BulkEditFields.Filter) ? children.Include(v => v.Filters).Include(v => v.FilterValues) : children;
+                if (fields.Contains(BulkEditFields.Name))
+                {
+                    children = children.Include(v => v.SelectedOptions);
+                    groups.AddRange(await db.ProductOptionGroups.AsNoTracking().Include(g => g.Options).Where(g => ids.Contains(g.ProductId)).ToListAsync(cancellationToken));
+                }
+            }
+
+            variants.AddRange(await children.ToListAsync(cancellationToken));
         }
 
         var work = new Work
         {
             Products = products,
             Variants = variants.ToLookup(v => v.ProductId),
+            OptionGroups = groups.ToLookup(g => g.ProductId),
             ProductTargets = products.Values.Where(p => productIds.Contains(p.Id)).OrderBy(p => p.NameEn, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id)
                 .Select(p => new Target { Product = p, StatusBefore = p.Status.ToString() }).ToList(),
             VariantTargets = variants.Where(v => variantIds.Contains(v.Id) && products.ContainsKey(v.ProductId))
@@ -343,7 +359,7 @@ internal sealed class CatalogBulkEditor(
             }
 
             work.Filters[change.Key!] = filter;
-            foreach (var ids in work.ProductTargets.Select(t => t.Id).Chunk(1000))
+            foreach (var ids in work.Products.Keys.Chunk(1000))
             {
                 rows.AddRange(await db.ProductFilterValues.AsTracking().Where(r => r.FilterId == filter.Id && ids.Contains(r.ProductId)).ToListAsync(cancellationToken));
             }
@@ -562,8 +578,87 @@ internal sealed class CatalogBulkEditor(
     {
         var (variant, product) = (target.Variant!, target.Product);
         var clears = change.Action == BulkEditAction.Clear;
+        if (Follows(variant, change, work) is { } follows)
+        {
+            if (change.Action == BulkEditAction.Inherit)
+            {
+                Follow(variant, change, work);
+                return;
+            }
+
+            if (follows && parent is not null)
+            {
+                // Its product gets the same change, so it changes with it and goes on following.
+                return;
+            }
+
+            if (follows && target.Notes.All(n => n.Code != "OwnValueNow"))
+            {
+                target.Note("OwnValueNow", "It followed its product for this; from now on it has its own.");
+            }
+        }
+
         switch (change.Field)
         {
+            case BulkEditFields.Name:
+                string? Renamed(string current) => current.Contains(change.Key!, StringComparison.OrdinalIgnoreCase)
+                    ? current.Replace(change.Key!, change.Text ?? string.Empty, StringComparison.OrdinalIgnoreCase).Trim() : null;
+                var groups = work.OptionGroups[product.Id].ToList();
+                var (english, arabic) = (Renamed(VariantContent.NameEn(variant, product, groups)), Renamed(VariantContent.NameAr(variant, product, groups)));
+                if (english?.Length is 0 or > 200 || arabic?.Length is 0 or > 200)
+                {
+                    target.Block("NameLength", "The new name would be empty or longer than 200 letters.");
+                    return;
+                }
+
+                variant.SetNames(english ?? variant.NameEn, arabic ?? variant.NameAr);
+                if (english is null && arabic is null)
+                {
+                    target.Notes.RemoveAll(n => n.Code == "OwnValueNow");
+                }
+
+                break;
+            case BulkEditFields.DescriptionEn:
+                variant.SetDescriptions(change.Text, variant.DescriptionAr);
+                break;
+            case BulkEditFields.DescriptionAr:
+                variant.SetDescriptions(variant.DescriptionEn, change.Text);
+                break;
+            case BulkEditFields.VariantDescriptionAr:
+                variant.SetAdditionalDescriptionAr(clears ? null : ProductOptionDescriptionSanitizer.Sanitize(change.Text));
+                break;
+            case BulkEditFields.Category:
+                variant.SetCategory(Guid.Parse(change.Values![0]));
+                break;
+            case BulkEditFields.AdditionalCategories:
+                variant.SetCategories(Merged(change, variant.HasOwnCategories ? variant.Categories.Select(c => c.CategoryId) : product.AdditionalCategories.Select(c => c.CategoryId)));
+                break;
+            case BulkEditFields.InternalCategories:
+                variant.SetCollections(Merged(change, variant.HasOwnCollections ? variant.Collections.Select(c => c.CollectionId) : product.Collections.Select(c => c.CollectionId)));
+                break;
+            case BulkEditFields.Filter:
+                var filter = work.Filters[change.Key!];
+                var named = (change.Values ?? []).Select(FilterDefinition.NormalizeKey).ToHashSet();
+                var picked = filter.Values.Where(v => named.Contains(v.Value)).Select(v => v.Id.ToString()).ToList();
+                var answers = variant.Filters.Any(f => f.FilterId == filter.Id)
+                    ? variant.FilterValues.Where(v => v.FilterId == filter.Id).Select(v => v.FilterValueId)
+                    : work.FilterRows[(product.Id, filter.Id)].Select(v => v.FilterValueId);
+
+                // A filter that takes one value swaps it, as it does on a product.
+                var action = change.Action == BulkEditAction.Add && !filter.IsMultiSelect ? BulkEditAction.Replace : change.Action;
+                variant.SetFilter(filter.Id, Merged(change with { Action = action, Values = picked }, answers));
+                break;
+            case BulkEditFields.MaxPerOrder or BulkEditFields.MaxPerDay or BulkEditFields.ManualReview or BulkEditFields.EliteExempt:
+                var limits = VariantContent.Limits(variant, product);
+                limits = change.Field switch
+                {
+                    BulkEditFields.MaxPerOrder => limits with { PerOrder = clears ? null : (int?)change.Amount },
+                    BulkEditFields.MaxPerDay => limits with { PerUserPerDay = clears ? null : (int?)change.Amount },
+                    BulkEditFields.ManualReview => limits with { RequiresManualReview = bool.Parse(change.Text!) },
+                    _ => limits with { ExemptMembers = bool.Parse(change.Text!) },
+                };
+                variant.SetLimits(limits.PerOrder, limits.PerUserPerDay, limits.RequiresManualReview, limits.ExemptMembers);
+                break;
             case BulkEditFields.Price when change.Action == BulkEditAction.Inherit:
                 variant.SetPriceOverride(null);
                 break;
@@ -654,6 +749,51 @@ internal sealed class CatalogBulkEditor(
                 break;
             case BulkEditFields.VariantDescription:
                 variant.SetDescription(clears ? null : ProductOptionDescriptionSanitizer.Sanitize(change.Text), !clears && variant.ShowDescriptionInline);
+                break;
+        }
+    }
+
+    /// <summary>Whether the variant takes this from its product now; null when it is not something a variant can follow (its price has rules of its own).</summary>
+    private static bool? Follows(ProductVariant variant, BulkEditChange change, Work work) => change.Field switch
+    {
+        BulkEditFields.Name => variant.NameEn is null && variant.NameAr is null,
+        BulkEditFields.DescriptionEn => variant.DescriptionEn is null,
+        BulkEditFields.DescriptionAr => variant.DescriptionAr is null,
+        BulkEditFields.Category => variant.CategoryId is null,
+        BulkEditFields.AdditionalCategories => !variant.HasOwnCategories,
+        BulkEditFields.InternalCategories => !variant.HasOwnCollections,
+        BulkEditFields.Filter => variant.Filters.All(f => f.FilterId != work.Filters[change.Key!].Id),
+        BulkEditFields.MaxPerOrder or BulkEditFields.MaxPerDay or BulkEditFields.ManualReview or BulkEditFields.EliteExempt => !variant.HasOwnLimits,
+        _ => null,
+    };
+
+    private static void Follow(ProductVariant variant, BulkEditChange change, Work work)
+    {
+        switch (change.Field)
+        {
+            case BulkEditFields.Name:
+                variant.SetNames(null, null);
+                break;
+            case BulkEditFields.DescriptionEn:
+                variant.SetDescriptions(null, variant.DescriptionAr);
+                break;
+            case BulkEditFields.DescriptionAr:
+                variant.SetDescriptions(variant.DescriptionEn, null);
+                break;
+            case BulkEditFields.Category:
+                variant.SetCategory(null);
+                break;
+            case BulkEditFields.AdditionalCategories:
+                variant.SetCategories(null);
+                break;
+            case BulkEditFields.InternalCategories:
+                variant.SetCollections(null);
+                break;
+            case BulkEditFields.Filter:
+                variant.SetFilter(work.Filters[change.Key!].Id, null);
+                break;
+            default:
+                variant.InheritLimits();
                 break;
         }
     }
@@ -873,7 +1013,7 @@ internal sealed class CatalogBulkEditor(
         }
 
         var variants = work.Variants.SelectMany(g => g).ToDictionary(v => v.Id);
-        foreach (var variant in work.Changes.Where(c => c.EntityType == VariantKind).Select(c => variants[Guid.Parse(c.EntityKey)]))
+        foreach (var variant in work.Changes.Select(VariantOf).OfType<Guid>().Distinct().Select(id => variants[id]))
         {
             db.InventoryAuditLogs.Add(InventoryAuditLog.Create(
                 variant.Status == ProductVariantStatus.Archived ? InventoryAuditAction.VariantArchived : InventoryAuditAction.VariantUpdated,
@@ -889,7 +1029,7 @@ internal sealed class CatalogBulkEditor(
         {
             var type = CatalogHistoryModel.Types[c.EntityType];
             JsonObject before = CatalogHistoryModel.Read(c.BeforeJson), after = CatalogHistoryModel.Read(c.AfterJson);
-            var key = c.EntityType == VariantKind ? (VariantKind, Guid.Parse(c.EntityKey)) : (ProductKind, c.RootId);
+            var key = VariantOf(c) is { } variantId ? (VariantKind, variantId) : (ProductKind, c.RootId);
 
             // A link that is added or removed is shown as the thing it points at.
             var names = c.Kind == CatalogChangeKind.Updated ? before.Select(p => p.Key).Union(after.Select(p => p.Key)).ToList() : [LinkOf(type)];
@@ -940,8 +1080,16 @@ internal sealed class CatalogBulkEditor(
             elsewhere, rows);
     }
 
+    /// <summary>The variant a change belongs to: the variant itself, or one of its own links (whose key starts with the variant's id).</summary>
+    private static Guid? VariantOf(CatalogChange change) =>
+        change.EntityType == VariantKind || typeof(IVariantPart).IsAssignableFrom(CatalogHistoryModel.Types[change.EntityType]) ? Guid.Parse(change.EntityKey[..36]) : null;
+
     private static string LinkOf(Type type) => type.Name switch
     {
+        nameof(VariantCategory) => nameof(VariantCategory.CategoryId),
+        nameof(VariantCollectionItem) => nameof(VariantCollectionItem.CollectionId),
+        nameof(VariantFilter) => nameof(VariantFilter.FilterId),
+        nameof(VariantFilterValue) => nameof(VariantFilterValue.FilterValueId),
         nameof(ProductCategory) => nameof(ProductCategory.CategoryId),
         "ProductCollectionItem" => "CollectionId",
         nameof(ProductFilterValue) => nameof(ProductFilterValue.FilterValueId),
@@ -959,7 +1107,7 @@ internal sealed class CatalogBulkEditor(
             var link = c.Kind == CatalogChangeKind.Updated ? null : LinkOf(CatalogHistoryModel.Types[c.EntityType]);
             return link is null
                 ? $"{c.EntityType}|{c.EntityKey}|{c.BeforeJson}|{c.AfterJson}"
-                : $"{c.EntityType}|{c.RootId}|{c.Kind}|{CatalogHistoryModel.Read(c.BeforeJson ?? c.AfterJson)[link]}";
+                : $"{c.EntityType}|{VariantOf(c) ?? c.RootId}|{c.Kind}|{CatalogHistoryModel.Read(c.BeforeJson ?? c.AfterJson)[link]}";
         }).Concat(work.Targets.Where(t => !t.Open).Select(t => $"{t.State}|{t.Id}|{t.Notes[0].Code}")).Order(StringComparer.Ordinal);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines))));
     }

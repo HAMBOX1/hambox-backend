@@ -18,6 +18,7 @@ public static class BulkEditFields
     public const string Fulfillment = "fulfillment";
     public const string DeliveryCapacity = "deliveryCapacity";
     public const string VariantDescription = "variantDescription";
+    public const string VariantDescriptionAr = "variantDescriptionAr";
     public const string SortOrder = "sortOrder";
     public const string Name = "name";
     public const string DescriptionEn = "descriptionEn";
@@ -44,6 +45,11 @@ public static class BulkEditFields
     private static readonly BulkEditAction[] SetOnly = [BulkEditAction.Set];
     private static readonly BulkEditAction[] SetClear = [BulkEditAction.Set, BulkEditAction.Clear];
     private static readonly BulkEditAction[] Links = [BulkEditAction.Add, BulkEditAction.Remove, BulkEditAction.Replace];
+
+    // What a variant follows its product for until it is given a value of its own.
+    private static readonly BulkEditAction[] OwnValue = [BulkEditAction.Set, BulkEditAction.Inherit];
+    private static readonly BulkEditAction[] OwnLinks = [.. Links, BulkEditAction.Inherit];
+    private static readonly BulkEditAction[] OwnLimit = [.. SetClear, BulkEditAction.Inherit];
     private static readonly BulkEditAction[] PriceMoves =
         [BulkEditAction.Set, BulkEditAction.IncreasePercent, BulkEditAction.DecreasePercent, BulkEditAction.IncreaseAmount, BulkEditAction.DecreaseAmount];
     private static readonly BulkEditAction[] FromPrice = [BulkEditAction.Set, BulkEditAction.Clear, BulkEditAction.PercentOff];
@@ -62,22 +68,23 @@ public static class BulkEditFields
         [Fulfillment] = new(None, SetOnly),
         [DeliveryCapacity] = new(None, SetOnly),
         [VariantDescription] = new(None, SetClear),
+        [VariantDescriptionAr] = new(None, SetClear),
         [SortOrder] = new(SetOnly, SetOnly),
-        [Name] = new([BulkEditAction.Replace], None),
-        [DescriptionEn] = new(SetOnly, None),
-        [DescriptionAr] = new(SetOnly, None),
+        [Name] = new([BulkEditAction.Replace], [BulkEditAction.Replace, BulkEditAction.Inherit]),
+        [DescriptionEn] = new(SetOnly, OwnValue),
+        [DescriptionAr] = new(SetOnly, OwnValue),
         [AdditionalDescriptionEn] = new(SetClear, None),
         [AdditionalDescriptionAr] = new(SetClear, None),
         [UsageInstructions] = new(SetClear, None),
-        [Category] = new(SetOnly, None),
-        [AdditionalCategories] = new(Links, None),
-        [InternalCategories] = new(Links, None),
-        [Filter] = new(Links, None),
+        [Category] = new(SetOnly, OwnValue),
+        [AdditionalCategories] = new(Links, OwnLinks),
+        [InternalCategories] = new(Links, OwnLinks),
+        [Filter] = new(Links, OwnLinks),
         [Badge] = new(SetClear, None),
-        [MaxPerOrder] = new(SetClear, None),
-        [MaxPerDay] = new(SetClear, None),
-        [ManualReview] = new(SetOnly, None),
-        [EliteExempt] = new(SetOnly, None),
+        [MaxPerOrder] = new(SetClear, OwnLimit),
+        [MaxPerDay] = new(SetClear, OwnLimit),
+        [ManualReview] = new(SetOnly, OwnValue),
+        [EliteExempt] = new(SetOnly, OwnValue),
     };
 
     public static bool OnProducts(BulkEditChange change) => All[change.Field].Products.Contains(change.Action);
@@ -140,6 +147,13 @@ public static class BulkEditFields
             return "Change either the price or the margin, not both: the margin sets the price.";
         }
 
+        // A variant's limits are its own or its product's as one set, so giving them up undoes any limit set next to it.
+        var limits = request.Changes.Where(c => c.Field is MaxPerOrder or MaxPerDay or ManualReview or EliteExempt).Select(c => c.Action == BulkEditAction.Inherit).Distinct();
+        if (limits.Count() > 1)
+        {
+            return "Purchase limits follow the product together: either set them, or make them all follow it.";
+        }
+
         return request.Changes.Any(c => (request.Scope != BulkEditScope.Variants && OnProducts(c)) || (request.Scope != BulkEditScope.Products && OnVariants(c)))
             ? null
             : "None of these fields belongs to the kind of record you chose.";
@@ -161,6 +175,11 @@ public static class BulkEditFields
         if (change.Action is BulkEditAction.IncreaseAmount or BulkEditAction.DecreaseAmount)
         {
             return change.Amount is > 0 and <= ProductPublishGuard.MaxPrice ? null : "enter an amount above 0.";
+        }
+
+        if (change.Action == BulkEditAction.Inherit)
+        {
+            return change.Field == Filter && string.IsNullOrWhiteSpace(change.Key) ? "choose a filter." : null;
         }
 
         if (change.Field is AdditionalCategories or InternalCategories or Filter)
@@ -197,7 +216,7 @@ public static class BulkEditFields
                 ? change.Values.Any(v => v?.Trim().Length > 60) ? "a badge can have up to 60 letters." : null
                 : "enter the badge text.",
             ManualReview or EliteExempt => bool.TryParse(change.Text, out _) ? null : "choose yes or no.",
-            AdditionalDescriptionEn or AdditionalDescriptionAr => string.IsNullOrWhiteSpace(change.Text) ? "enter the text." : change.Text.Length > 4000 ? "up to 4000 letters." : null,
+            AdditionalDescriptionEn or AdditionalDescriptionAr or VariantDescriptionAr => string.IsNullOrWhiteSpace(change.Text) ? "enter the text." : change.Text.Length > 4000 ? "up to 4000 letters." : null,
             _ => string.IsNullOrWhiteSpace(change.Text) ? "enter the text." : null,
         };
     }
