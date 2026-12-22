@@ -48,7 +48,8 @@ internal sealed class GetLibraryItemInstructionsQueryHandler(
             ? await catalogDbContext.ProductInstructions
                 .AsNoTracking()
                 .FirstOrDefaultAsync(
-                    i => i.ProductId == orderItem.ProductId && i.VariantId == orderItem.ProductVariantId && i.IsPublished,
+                    // By the variant alone: it may have moved to another product since it was bought.
+                    i => i.VariantId == orderItem.ProductVariantId && i.IsPublished,
                     cancellationToken)
             : null;
 

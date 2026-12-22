@@ -85,7 +85,7 @@ public sealed class ExecuteOrderFulfillmentJobHandlerTests
         HAMBOX.Modules.Commerce.Infrastructure.Persistence.CommerceDbContext CommerceDb,
         FakeSupplierProvider Provider);
 
-    private static async Task<(Harness Harness, Order Order)> CreateHarnessAsync()
+    private static async Task<(Harness Harness, Order Order)> CreateHarnessAsync(bool movedAfterPaying = false)
     {
         var (commerceDb, catalogDb) = CommerceTestDbContextFactory.Create();
         var suppliersDb = SuppliersTestDbContextFactory.Create();
@@ -134,7 +134,30 @@ public sealed class ExecuteOrderFulfillmentJobHandlerTests
         commerceDb.Orders.Add(order);
         await commerceDb.SaveChangesAsync();
 
+        if (movedAfterPaying)
+        {
+            // What moving a variant to another product does to its supplier link; the order keeps the product it was bought under.
+            var newProductId = Guid.NewGuid();
+            (await catalogDb.ProductVariants.SingleAsync()).MoveToProduct(newProductId, null, 0);
+            await catalogDb.SaveChangesAsync();
+            var mapping = await suppliersDb.SupplierProductMappings.SingleAsync();
+            suppliersDb.Entry(mapping).Property(m => m.InternalProductId).CurrentValue = newProductId;
+            suppliersDb.Entry(mapping).Property(m => m.InternalProductVariantId).CurrentValue = variantId;
+            await suppliersDb.SaveChangesAsync();
+        }
+
         return (new Harness(handler, commerceDb, provider), order);
+    }
+
+    [Fact]
+    public async Task APaidOrder_IsStillDelivered_WhenItsVariantMovedToAnotherProductMeanwhile()
+    {
+        var (harness, order) = await CreateHarnessAsync(movedAfterPaying: true);
+
+        await harness.Handler.HandleAsync(
+            null, new FakeBackgroundJobContext { RelatedEntityType = "Order", RelatedEntityId = order.Id.ToString() }, CancellationToken.None);
+
+        Assert.Equal(1, await harness.CommerceDb.OrderLicenseKeys.CountAsync(k => k.OrderId == order.Id));
     }
 
     [Fact]

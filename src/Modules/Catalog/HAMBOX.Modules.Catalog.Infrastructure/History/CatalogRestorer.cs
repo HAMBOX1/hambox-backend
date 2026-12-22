@@ -388,7 +388,7 @@ internal sealed class CatalogRestorer(
             }
 
             // A variant and its options are one thing: half of the options would be a different variant.
-            foreach (var variant in items.Where(i => i.Type == typeof(ProductVariantOption) || i.Type == typeof(ProductVariant)).GroupBy(i => i.Id))
+            foreach (var variant in items.Where(i => typeof(IVariantPart).IsAssignableFrom(i.Type) || i.Type == typeof(ProductVariant)).GroupBy(i => i.Id))
             {
                 if (variant.FirstOrDefault(i => i.Action == CatalogRestoreAction.Blocked) is { } first)
                 {
@@ -417,7 +417,7 @@ internal sealed class CatalogRestorer(
         {
             if (!WillLive(item))
             {
-                if (inUse.TryGetValue(item.Id, out var use) && item.Type != typeof(ProductVariantOption))
+                if (inUse.TryGetValue(item.Id, out var use) && !typeof(IVariantPart).IsAssignableFrom(item.Type))
                 {
                     return use;
                 }
@@ -829,6 +829,9 @@ internal sealed class CatalogRestorer(
     {
         nameof(ProductVariant) => "variant",
         nameof(ProductVariantOption) => "a variant's options",
+        nameof(VariantCategory) => "a variant's own categories",
+        nameof(VariantCollectionItem) => "a variant's own internal categories",
+        nameof(VariantFilter) or nameof(VariantFilterValue) => "a variant's own filter values",
         nameof(ProductOptionGroup) => "option group",
         nameof(ProductOption) => "option",
         nameof(ProductCategory) => "a product's extra categories",
@@ -847,7 +850,7 @@ internal sealed class CatalogRestorer(
     // ---------- loading by type ----------
 
     private async Task<Dictionary<string, object>> LoadAsync(Type type, IEnumerable<Guid> ids, CancellationToken cancellationToken) =>
-        (await WhereAsync(type, type == typeof(ProductVariantOption) ? nameof(ProductVariantOption.VariantId) : "Id", ids.Cast<object>(), cancellationToken))
+        (await WhereAsync(type, typeof(IVariantPart).IsAssignableFrom(type) ? nameof(IVariantPart.VariantId) : "Id", ids.Cast<object>(), cancellationToken))
         .ToDictionary(e => CatalogHistoryModel.Key(ContextOf(type).Entry(e)));
 
     private Task<List<object>> WhereAsync(Type type, string property, IEnumerable<object> values, CancellationToken cancellationToken)

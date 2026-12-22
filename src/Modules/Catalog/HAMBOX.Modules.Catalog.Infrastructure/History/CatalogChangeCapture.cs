@@ -127,7 +127,7 @@ internal static class CatalogChangeCapture
             }
 
             var list = entities.ToList();
-            foreach (var ids in Missing(list.OfType<ProductVariantOption>().Select(o => o.VariantId), names._variantProduct.ContainsKey))
+            foreach (var ids in Missing(list.OfType<IVariantPart>().Select(o => o.VariantId), names._variantProduct.ContainsKey))
             {
                 foreach (var v in await catalog.Set<ProductVariant>().IgnoreQueryFilters().AsNoTracking()
                              .Where(v => ids.Contains(v.Id)).Select(v => new { v.Id, v.ProductId }).ToListAsync(cancellationToken))
@@ -180,7 +180,7 @@ internal static class CatalogChangeCapture
         {
             Product x => (nameof(Product), x.Id),
             ProductVariant x => (nameof(Product), x.ProductId),
-            ProductVariantOption x => (nameof(Product), _variantProduct.GetValueOrDefault(x.VariantId)),
+            IVariantPart x => (nameof(Product), _variantProduct.GetValueOrDefault(x.VariantId)),
             ProductOptionGroup x => (nameof(Product), x.ProductId),
             ProductOption x => (nameof(Product), _groupProduct.GetValueOrDefault(x.OptionGroupId)),
             ProductPlan x => (nameof(Product), x.ProductId),

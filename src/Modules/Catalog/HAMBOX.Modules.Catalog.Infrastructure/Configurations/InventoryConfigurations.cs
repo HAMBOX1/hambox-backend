@@ -118,6 +118,64 @@ internal sealed class ProductVariantConfiguration : IEntityTypeConfiguration<Pro
         builder.HasIndex(x => x.ProductId);
         builder.HasMany(x => x.SelectedOptions).WithOne().HasForeignKey(x => x.VariantId).OnDelete(DeleteBehavior.Cascade);
         builder.Navigation(x => x.SelectedOptions).HasField("_selectedOptions");
+
+        builder.Property(x => x.NameEn).HasMaxLength(200);
+        builder.Property(x => x.NameAr).HasMaxLength(200);
+        builder.Property(x => x.ImageUrl).HasMaxLength(2048);
+        builder.Property(x => x.HasOwnCategories).HasDefaultValue(false);
+        builder.Property(x => x.HasOwnCollections).HasDefaultValue(false);
+        builder.Property(x => x.HasOwnLimits).HasDefaultValue(false);
+        builder.Property(x => x.RequiresManualReview).HasDefaultValue(false);
+        builder.Property(x => x.ExemptMembersFromPurchaseLimits).HasDefaultValue(false);
+        builder.HasIndex(x => x.CategoryId).HasFilter("[CategoryId] IS NOT NULL");
+        builder.HasMany(x => x.Categories).WithOne().HasForeignKey(x => x.VariantId).OnDelete(DeleteBehavior.Cascade);
+        builder.Navigation(x => x.Categories).HasField("_categories");
+        builder.HasMany(x => x.Collections).WithOne().HasForeignKey(x => x.VariantId).OnDelete(DeleteBehavior.Cascade);
+        builder.Navigation(x => x.Collections).HasField("_collections");
+        builder.HasMany(x => x.Filters).WithOne().HasForeignKey(x => x.VariantId).OnDelete(DeleteBehavior.Cascade);
+        builder.Navigation(x => x.Filters).HasField("_filters");
+        builder.HasMany(x => x.FilterValues).WithOne().HasForeignKey(x => x.VariantId).OnDelete(DeleteBehavior.Cascade);
+        builder.Navigation(x => x.FilterValues).HasField("_filterValues");
+    }
+}
+
+internal sealed class VariantCategoryConfiguration : IEntityTypeConfiguration<VariantCategory>
+{
+    public void Configure(EntityTypeBuilder<VariantCategory> builder)
+    {
+        builder.ToTable("VariantCategories");
+        builder.HasKey(x => new { x.VariantId, x.CategoryId });
+        builder.HasIndex(x => x.CategoryId);
+    }
+}
+
+internal sealed class VariantCollectionItemConfiguration : IEntityTypeConfiguration<VariantCollectionItem>
+{
+    public void Configure(EntityTypeBuilder<VariantCollectionItem> builder)
+    {
+        builder.ToTable("VariantCollectionItems");
+        builder.HasKey(x => new { x.VariantId, x.CollectionId });
+        builder.HasIndex(x => x.CollectionId);
+    }
+}
+
+internal sealed class VariantFilterConfiguration : IEntityTypeConfiguration<VariantFilter>
+{
+    public void Configure(EntityTypeBuilder<VariantFilter> builder)
+    {
+        builder.ToTable("VariantFilters");
+        builder.HasKey(x => new { x.VariantId, x.FilterId });
+        builder.HasIndex(x => x.FilterId);
+    }
+}
+
+internal sealed class VariantFilterValueConfiguration : IEntityTypeConfiguration<VariantFilterValue>
+{
+    public void Configure(EntityTypeBuilder<VariantFilterValue> builder)
+    {
+        builder.ToTable("VariantFilterValues");
+        builder.HasKey(x => new { x.VariantId, x.FilterValueId });
+        builder.HasIndex(x => new { x.FilterId, x.FilterValueId });
     }
 }
 

@@ -69,6 +69,10 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options,
     public DbSet<OptionDescriptionTemplate> OptionDescriptionTemplates => Set<OptionDescriptionTemplate>();
     public DbSet<ProductVariant> ProductVariants => Set<ProductVariant>();
     public DbSet<ProductVariantOption> ProductVariantOptions => Set<ProductVariantOption>();
+    public DbSet<VariantCategory> VariantCategories => Set<VariantCategory>();
+    public DbSet<VariantCollectionItem> VariantCollectionItems => Set<VariantCollectionItem>();
+    public DbSet<VariantFilter> VariantFilters => Set<VariantFilter>();
+    public DbSet<VariantFilterValue> VariantFilterValues => Set<VariantFilterValue>();
     public DbSet<InventorySupplier> InventorySuppliers => Set<InventorySupplier>();
     public DbSet<InventoryBatch> InventoryBatches => Set<InventoryBatch>();
     public DbSet<DigitalInventoryCode> DigitalInventoryCodes => Set<DigitalInventoryCode>();

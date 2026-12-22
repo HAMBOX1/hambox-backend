@@ -135,6 +135,47 @@ public sealed class PurchaseControlsAndOrderHoldTests
         Assert.True(result.IsSuccess);
     }
 
+    // ─── a variant's own limits ─────────────────────────────────────────
+
+    private static CartItem VariantLine(Guid productId, Guid variantId, int quantity)
+    {
+        var cart = ShoppingCart.CreateForUser("cart-user");
+        cart.AddOrUpdateItem(productId, quantity, 10m, variantId);
+        return cart.Items.Single();
+    }
+
+    [Fact]
+    public async Task AVariantWithItsOwnLimit_FollowsItInsteadOfTheProducts_AndTheOthersKeepTheProducts()
+    {
+        var (db, catalog) = CommerceTestDbContextFactory.Create();
+        var product = NewProduct(perOrder: 2);
+        var own = HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant.Create(product.Id, "OWN");
+        own.SetLimits(5, null, false, false);
+        var follows = HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant.Create(product.Id, "FOLLOWS");
+        catalog.AddRange(own, follows);
+        await catalog.SaveChangesAsync();
+        var service = new PurchaseControlService(db, catalog: catalog);
+
+        Assert.True((await service.CheckLimitsAsync("u", [VariantLine(product.Id, own.Id, 5), VariantLine(product.Id, follows.Id, 2)], Catalog(product), default)).IsSuccess);
+        Assert.True((await service.CheckLimitsAsync("u", [VariantLine(product.Id, own.Id, 6)], Catalog(product), default)).IsFailure);
+        Assert.True((await service.CheckLimitsAsync("u", [VariantLine(product.Id, follows.Id, 3)], Catalog(product), default)).IsFailure);
+    }
+
+    [Fact]
+    public async Task AVariantsOwnReviewRule_HoldsTheOrder()
+    {
+        var (db, catalog) = CommerceTestDbContextFactory.Create();
+        var product = NewProduct();
+        var variant = HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant.Create(product.Id, "REVIEW");
+        variant.SetLimits(null, null, true, false);
+        catalog.Add(variant);
+        await catalog.SaveChangesAsync();
+        var order = Order.Create("u", "ORD-V", "b@example.com", "US", "development", 10m, 0m, 0m, 10m,
+            [(product.Id, "Product", 1, 10m, (Guid?)variant.Id, (string?)null, (Guid?)null, (Guid?)null, (decimal?)null, (decimal?)null)]);
+
+        Assert.StartsWith("Sensitive product", await new PurchaseControlService(db, catalog: catalog).ApplyAsync(order, Catalog(product), default));
+    }
+
     // ─── R22: review flags ──────────────────────────────────────────────
 
     [Fact]

@@ -203,6 +203,13 @@ public sealed class Product : AggregateRoot, IAuditable, ISoftDeletable
 
     public void SetSortOrder(int sortOrder) => SortOrder = sortOrder;
 
+    /// <summary>
+    /// Where this product's last variants went. Old links to it lead there for as long as it has no variants of its own.
+    /// </summary>
+    public Guid? MovedToProductId { get; private set; }
+
+    public void SetMovedTo(Guid? productId) => MovedToProductId = productId;
+
     /// <summary>Extra text shown under the description (plan details, restrictions); empty when there is none.</summary>
     public string? AdditionalDescriptionEn { get; private set; }
 
