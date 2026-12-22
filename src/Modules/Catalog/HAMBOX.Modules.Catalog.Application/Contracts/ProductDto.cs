@@ -86,10 +86,28 @@ public sealed record ProductDto(
 /// catalog list can show cost / sale / member prices without opening each product. Never populated for
 /// anonymous/storefront callers — cost in particular must not leak.
 /// </summary>
+/// <param name="SaleMin">The Normal price (what a variant sells at outside a sale); the name predates the Sale price, which is <paramref name="PromoMin"/>.</param>
+/// <param name="BasePrice">The product's own price, before any supplier-derived price replaces it in the list.</param>
+/// <param name="PromoDatesVary">The variants' sales do not all run over the same dates.</param>
+/// <param name="MarginMin">Margins are (price − cost) / price in percent, worked out variant by variant; null without ViewCosts.</param>
 public sealed record ProductPriceTiersDto(
     decimal? CostMin,
     decimal? CostMax,
     decimal? SaleMin,
     decimal? SaleMax,
     decimal? MemberMin,
-    decimal? MemberMax);
+    decimal? MemberMax,
+    decimal? BasePrice = null,
+    decimal? PromoMin = null,
+    decimal? PromoMax = null,
+    DateTimeOffset? PromoStartsOn = null,
+    DateTimeOffset? PromoEndsOn = null,
+    bool PromoDatesVary = false,
+    decimal? CompareMin = null,
+    decimal? CompareMax = null,
+    decimal? MarginMin = null,
+    decimal? MarginMax = null,
+    decimal? PromoMarginMin = null,
+    decimal? PromoMarginMax = null,
+    decimal? MemberMarginMin = null,
+    decimal? MemberMarginMax = null);

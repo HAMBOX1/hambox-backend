@@ -260,6 +260,7 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
         // cheapest eligible supplier's price (via EffectivePriceResolver's same fallback chain) across
         // the product's SupplierFirst/SupplierOnly variants. Products with no such variant, or none
         // currently priced by a supplier, keep the unchanged Product.Price column read above.
+        var basePrices = products.ToDictionary(p => p.Id, p => p.Price);
         var routedVariantRows = await _dbContext.ProductVariants
             .AsNoTracking()
             .Where(v => productIds.Contains(v.ProductId)
@@ -292,7 +293,7 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
             var baseVariantRows = await _dbContext.ProductVariants
                 .AsNoTracking()
                 .Where(v => productIds.Contains(v.ProductId) && !v.IsDeleted)
-                .Select(v => new { v.ProductId, v.PriceOverride, v.CostPrice, v.MemberPrice, v.Sku, v.SortOrder })
+                .Select(v => new { v.ProductId, v.PriceOverride, v.CostPrice, v.MemberPrice, v.ComparePrice, v.SalePrice, v.SaleStartsOn, v.SaleEndsOn, v.Sku, v.SortOrder })
                 .ToListAsync(cancellationToken);
 
             var variantsByProduct = baseVariantRows.ToLookup(v => v.ProductId);
@@ -303,9 +304,13 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
                 return list.Count == 0 ? (null, null) : (list.Min(), list.Max());
             }
 
+            static decimal? Margin(decimal? price, decimal? cost) =>
+                price > 0 && cost is not null ? decimal.Round((price.Value - cost.Value) / price.Value * 100, 1) : null;
+
             products = products
                 .Select(p =>
                 {
+                    var basePrice = basePrices[p.Id];
                     var variants = variantsByProduct[p.Id].ToList();
                     // Cost is only for staff holding ViewCosts; everyone else gets sale/member tiers without it.
                     var (costMin, costMax) = CanViewCosts
@@ -313,13 +318,25 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
                         : (null, null);
                     var (memberMin, memberMax) = Range(variants.Where(v => v.MemberPrice.HasValue).Select(v => v.MemberPrice!.Value));
                     var (saleMin, saleMax) = variants.Count == 0
-                        ? (p.Price, p.Price)
-                        : Range(variants.Select(v => v.PriceOverride ?? p.Price));
+                        ? (basePrice, basePrice)
+                        : Range(variants.Select(v => v.PriceOverride ?? basePrice));
+                    var onSale = variants.Where(v => v.SalePrice.HasValue).ToList();
+                    var (promoMin, promoMax) = Range(onSale.Select(v => v.SalePrice!.Value));
+                    var windows = onSale.Select(v => (v.SaleStartsOn, v.SaleEndsOn)).Distinct().ToList();
+                    var (compareMin, compareMax) = Range(variants.Where(v => v.ComparePrice.HasValue).Select(v => v.ComparePrice!.Value));
+                    (decimal? Min, decimal? Max) Margins(IEnumerable<decimal?> values) =>
+                        CanViewCosts ? Range(values.Where(m => m.HasValue).Select(m => m!.Value)) : (null, null);
+                    var (marginMin, marginMax) = Margins(variants.Select(v => Margin(v.PriceOverride ?? basePrice, v.CostPrice)));
+                    var (promoMarginMin, promoMarginMax) = Margins(onSale.Select(v => Margin(v.SalePrice, v.CostPrice)));
+                    var (memberMarginMin, memberMarginMax) = Margins(variants.Select(v => Margin(v.MemberPrice, v.CostPrice)));
                     var representativeSku = variants.OrderBy(v => v.SortOrder).Select(v => v.Sku).FirstOrDefault();
 
                     return p with
                     {
-                        PriceTiers = new ProductPriceTiersDto(costMin, costMax, saleMin, saleMax, memberMin, memberMax),
+                        PriceTiers = new ProductPriceTiersDto(
+                            costMin, costMax, saleMin, saleMax, memberMin, memberMax, basePrice, promoMin, promoMax,
+                            windows.Count == 1 ? windows[0].SaleStartsOn : null, windows.Count == 1 ? windows[0].SaleEndsOn : null, windows.Count > 1,
+                            compareMin, compareMax, marginMin, marginMax, promoMarginMin, promoMarginMax, memberMarginMin, memberMarginMax),
                         RepresentativeSku = representativeSku,
                     };
                 })

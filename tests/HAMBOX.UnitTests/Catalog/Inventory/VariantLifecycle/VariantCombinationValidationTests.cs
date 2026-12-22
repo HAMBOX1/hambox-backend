@@ -1,4 +1,5 @@
 using HAMBOX.Modules.Catalog.Application.Errors;
+using HAMBOX.Modules.Catalog.Application.Services;
 using HAMBOX.Modules.Catalog.Application.Features.Inventory;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Enums;
@@ -97,7 +98,7 @@ public sealed class VariantCombinationValidationTests
         db.ProductVariants.Add(variant);
         await db.SaveChangesAsync(CancellationToken.None);
 
-        var handler = new UpdateProductVariantCommandHandler(db, new FakeCurrentUserService("admin-1"));
+        var handler = new UpdateProductVariantCommandHandler(db, new FakeCurrentUserService("admin-1"), FakeCurrentUserPermissions.None);
 
         var result = await handler.Handle(
             new UpdateProductVariantCommand(
@@ -108,6 +109,29 @@ public sealed class VariantCombinationValidationTests
         Assert.Equal(CatalogErrors.IncompleteVariantCombination(["Value"]).Code, result.Error.Code);
         var reloaded = await db.ProductVariants.Include(v => v.SelectedOptions).SingleAsync(v => v.Id == variant.Id);
         Assert.Equal(2, reloaded.SelectedOptions.Count);
+    }
+
+    [Theory]
+    [InlineData(false, 7)]
+    [InlineData(true, 9)]
+    public async Task Update_ByStaffWhoCannotSeeCosts_KeepsTheStoredCost(bool seesCosts, int expected)
+    {
+        // Their screen shows no cost, so what it sends back is empty: that must not wipe the real one.
+        var db = TestCatalogDbContextFactory.Create();
+        var variant = ProductVariant.Create(await SeedProductAsync(db), "SKU-COST");
+        variant.SetCostPrice(7m);
+        db.ProductVariants.Add(variant);
+        await db.SaveChangesAsync(CancellationToken.None);
+        var permissions = seesCosts ? new FakeCurrentUserPermissions(CatalogPermissions.ViewCosts) : FakeCurrentUserPermissions.None;
+
+        var result = await new UpdateProductVariantCommandHandler(db, new FakeCurrentUserService("admin-1"), permissions).Handle(
+            new UpdateProductVariantCommand(
+                variant.Id, "SKU-COST", null, 12m, null, 0, ProductVariantStatus.Draft, true, null, 0, [], CostPrice: seesCosts ? 9m : null),
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        var saved = await db.ProductVariants.SingleAsync(v => v.Id == variant.Id);
+        Assert.Equal((12m, expected), (saved.PriceOverride, saved.CostPrice));
     }
 
     [Fact]

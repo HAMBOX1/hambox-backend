@@ -96,11 +96,13 @@ internal sealed class UpdateProductVariantCommandHandler : IRequestHandler<Updat
 {
     private readonly ICatalogDbContext _db;
     private readonly ICurrentUserService _currentUser;
+    private readonly ICurrentUserPermissions _permissions;
 
-    public UpdateProductVariantCommandHandler(ICatalogDbContext db, ICurrentUserService currentUser)
+    public UpdateProductVariantCommandHandler(ICatalogDbContext db, ICurrentUserService currentUser, ICurrentUserPermissions permissions)
     {
         _db = db;
         _currentUser = currentUser;
+        _permissions = permissions;
     }
 
     public async Task<Result> Handle(UpdateProductVariantCommand request, CancellationToken cancellationToken)
@@ -169,7 +171,8 @@ internal sealed class UpdateProductVariantCommandHandler : IRequestHandler<Updat
             request.IsVisible,
             request.MembershipPlanId,
             request.LowStockThreshold,
-            request.CostPrice,
+            // Whoever cannot see the cost was sent none, so an empty one from them says nothing.
+            _permissions.Has(CatalogPermissions.ViewCosts) ? request.CostPrice : variant.CostPrice,
             request.MemberPrice);
 
         if (optionsChanged)

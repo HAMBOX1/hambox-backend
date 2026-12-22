@@ -442,6 +442,37 @@ public sealed class ProductModuleHardeningTests
     }
 
     [Fact]
+    public async Task ProductList_ShowsEveryPriceOfTheVariants_AndMarginsWorkedOutPerVariant()
+    {
+        var (db, active, _, _) = await SeedAsync();
+        var (from, to) = (new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 1, 31, 23, 59, 59, TimeSpan.Zero));
+        var cheap = ProductVariant.Create(active.Id, "CHEAP", priceOverride: 10m, comparePrice: 14m);
+        cheap.SetCostPrice(5m);
+        cheap.SetMemberPrice(8m);
+        cheap.SetSale(6m, from, to);
+        var dear = ProductVariant.Create(active.Id, "DEAR", priceOverride: 100m);
+        dear.SetCostPrice(80m);
+        var inherits = ProductVariant.Create(active.Id, "BASE");
+        db.ProductVariants.AddRange(cheap, dear, inherits);
+        await db.SaveChangesAsync();
+        var handler = new GetProductsQueryHandler(
+            db, new FakeCurrentUserService("admin-1"), StaffPermissions(costs: true), new FakeMembershipAccessProvider(),
+            new NoSupplierRouter(), NullLogger<GetProductsQueryHandler>.Instance);
+
+        var result = await handler.Handle(new GetProductsQuery(1, 50, null, ProductStatus.Active, null, null), CancellationToken.None);
+
+        var tiers = result.Value.Items.Single(p => p.Id == active.Id).PriceTiers!;
+        Assert.Equal(active.Price, tiers.BasePrice);
+        Assert.Equal((Math.Min(10m, active.Price), 100m), (tiers.SaleMin, tiers.SaleMax));
+        Assert.Equal((6m, 6m, from, to, false), (tiers.PromoMin, tiers.PromoMax, tiers.PromoStartsOn, tiers.PromoEndsOn, tiers.PromoDatesVary));
+        Assert.Equal((14m, 14m), (tiers.CompareMin, tiers.CompareMax));
+        // 5 on 10 and 80 on 100: never the cheapest cost against the dearest price.
+        Assert.Equal((20m, 50m), (tiers.MarginMin, tiers.MarginMax));
+        Assert.Equal(16.7m, tiers.PromoMarginMin);
+        Assert.Equal(37.5m, tiers.MemberMarginMax);
+    }
+
+    [Fact]
     public void CatalogPermissionNames_MatchTheIdentityPermissionConstants()
     {
         Assert.Equal(PermissionConstants.Catalog.Products.View, CatalogPermissions.ProductsView);
