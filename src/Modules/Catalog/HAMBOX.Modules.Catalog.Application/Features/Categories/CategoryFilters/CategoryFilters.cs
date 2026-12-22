@@ -23,7 +23,8 @@ public sealed record CategoryFilterItemDto(
     int ProductCount,
     string? DependsOnGroupKey,
     IReadOnlyList<string> DependsOnValues,
-    int PublishedCount = 0);
+    int PublishedCount = 0,
+    bool IsSearchable = false);
 
 /// <summary>One option value of a filter group (used to pick the values another filter depends on).</summary>
 public sealed record FilterGroupValueDto(string Value, string Label);
@@ -171,7 +172,8 @@ internal sealed class GetCategoryFilterConfigQueryHandler(ICatalogDbContext db)
                 usageByKey.TryGetValue(r.GroupKey, out var u) ? u.Products : 0,
                 r.DependsOnGroupKey,
                 r.GetDependsOnValues(),
-                usageByKey.TryGetValue(r.GroupKey, out var live) ? live.Published : 0))
+                usageByKey.TryGetValue(r.GroupKey, out var live) ? live.Published : 0,
+                r.IsSearchable))
             .ToList();
 
         var listed = items.Select(i => i.GroupKey).ToHashSet();
@@ -214,7 +216,8 @@ public sealed record CategoryFilterInput(
     string? DisplayNameAr,
     bool IsVisible,
     string? DependsOnGroupKey = null,
-    IReadOnlyList<string>? DependsOnValues = null);
+    IReadOnlyList<string>? DependsOnValues = null,
+    bool IsSearchable = false);
 
 public sealed record SaveCategoryFilterConfigCommand(Guid CategoryId, IReadOnlyList<CategoryFilterInput> Items)
     : IRequest<Result>;
@@ -248,7 +251,8 @@ internal sealed class SaveCategoryFilterConfigCommandHandler(ICatalogDbContext d
                 item.IsVisible,
                 // A filter cannot depend on itself.
                 string.Equals(item.DependsOnGroupKey, item.GroupKey, StringComparison.OrdinalIgnoreCase) ? null : item.DependsOnGroupKey,
-                item.DependsOnValues));
+                item.DependsOnValues,
+                item.IsSearchable));
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -288,7 +292,7 @@ public static class FilterListSnapshots
         }
 
         var snapshot = current.OrderBy(s => s.SortOrder)
-            .Select(s => new CategoryFilterInput(s.GroupKey, s.DisplayNameEn, s.DisplayNameAr, s.IsVisible, s.DependsOnGroupKey, s.GetDependsOnValues()))
+            .Select(s => new CategoryFilterInput(s.GroupKey, s.DisplayNameEn, s.DisplayNameAr, s.IsVisible, s.DependsOnGroupKey, s.GetDependsOnValues(), s.IsSearchable))
             .ToList();
         db.FilterListHistories.Add(FilterListHistory.Create(
             categoryId, action, System.Text.Json.JsonSerializer.Serialize(snapshot), snapshot.Count, userId));
@@ -341,7 +345,7 @@ internal sealed class RestoreFilterListCommandHandler(ICatalogDbContext db, ICur
         {
             db.CategoryFacetSettings.Add(CategoryFacetSetting.Create(
                 request.CategoryId, item.GroupKey, item.DisplayNameEn, item.DisplayNameAr, order++, item.IsVisible,
-                item.DependsOnGroupKey, item.DependsOnValues));
+                item.DependsOnGroupKey, item.DependsOnValues, item.IsSearchable));
         }
 
         await db.SaveChangesAsync(cancellationToken);

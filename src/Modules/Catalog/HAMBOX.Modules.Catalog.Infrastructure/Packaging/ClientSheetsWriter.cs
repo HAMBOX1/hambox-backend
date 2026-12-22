@@ -22,7 +22,7 @@ internal static class ClientSheetsWriter
     public const string FilterListsSheet = "Filter Lists";
 
     public static readonly string[] FilterListHeaders =
-        ["CategorySlug", "CategoryName", "ListState", "FilterKey", "FilterName", "SortOrder", "Visible", "NameEN", "NameAR", "ShowWhenFilter", "ShowWhenValues", "Operation", "ClearFields"];
+        ["CategorySlug", "CategoryName", "ListState", "FilterKey", "FilterName", "SortOrder", "Visible", "NameEN", "NameAR", "ShowWhenFilter", "ShowWhenValues", "SearchBox", "Operation", "ClearFields"];
 
     private static readonly string[] FilterReferenceHeaders = ["FilterKey", "Name", "ComesFrom", "Active", "Values"];
 
@@ -594,6 +594,7 @@ internal static class ClientSheetsWriter
         ("Visible", "No", "yes or no. no keeps the filter on the list with its settings but hides it from customers."),
         ("NameEN / NameAR", "No", "The name customers see in this category instead of the filter's own name."),
         ("ShowWhenFilter / ShowWhenValues", "No", "Show the filter only after the customer picks one of these values of another filter of the same list. Several values are separated by |."),
+        ("SearchBox", "No", "yes puts a search box inside the filter, for long lists of values. Blank keeps what is there; a new filter has none."),
         ("Operation", "No", "Blank adds the filter or changes the cells you filled. Remove takes it off this list. Exclude hides it. Replace (on every row of the category) makes these rows the whole list. Inherit (one row, FilterKey blank) deletes the category's own list so that it follows its parent again. The filter itself is never deleted."),
         ("ClearFields", "No", "Cells to empty, separated by ';': NameEN, NameAR, ShowWhen. A blank cell otherwise keeps what is there."),
         ("Categories that follow a list", "", "The first change to such a category gives it a list of its own, copied from the one it follows. From then on it no longer changes with it."),

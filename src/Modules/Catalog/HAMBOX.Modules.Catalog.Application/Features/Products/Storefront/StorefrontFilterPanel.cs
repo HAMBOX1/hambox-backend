@@ -104,7 +104,8 @@ internal static class StorefrontFilterPanel
                 setting?.DisplayNameAr ?? definition?.NameAr ?? names?.NameAr,
                 definition?.IsMultiSelect ?? true,
                 definition?.DefaultExpanded ?? true,
-                definition is not null));
+                definition is not null,
+                setting?.IsSearchable ?? false));
         }
 
         return context.IsUnconfigured ? groups.OrderBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase).ToList() : groups;

@@ -9,4 +9,5 @@ public sealed record ProductFacetGroupDto(
     string? DisplayNameAr = null,
     bool IsMultiSelect = true,
     bool DefaultExpanded = true,
-    bool IsCustom = false);
+    bool IsCustom = false,
+    bool IsSearchable = false);

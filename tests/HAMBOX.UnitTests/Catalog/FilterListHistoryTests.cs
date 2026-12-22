@@ -36,7 +36,7 @@ public sealed class FilterListHistoryTests
     {
         var db = TestCatalogDbContextFactory.Create();
         var category = Guid.NewGuid();
-        await SaveAsync(db, category, Item("region"), Item("platform"));
+        await SaveAsync(db, category, Item("region") with { IsSearchable = true }, Item("platform"));
         await SaveAsync(db, category, Item("platform"));
         var earlier = await db.FilterListHistories.SingleAsync();
 
@@ -44,8 +44,8 @@ public sealed class FilterListHistoryTests
             .Handle(new RestoreFilterListCommand(category, earlier.Id), CancellationToken.None);
 
         Assert.True(restored.IsSuccess);
-        var keys = await db.CategoryFacetSettings.Where(s => s.CategoryId == category).OrderBy(s => s.SortOrder).Select(s => s.GroupKey).ToListAsync();
-        Assert.Equal(["region", "platform"], keys);
+        var keys = await db.CategoryFacetSettings.Where(s => s.CategoryId == category).OrderBy(s => s.SortOrder).Select(s => s.GroupKey + (s.IsSearchable ? " with search" : "")).ToListAsync();
+        Assert.Equal(["region with search", "platform"], keys);
         Assert.Equal(2, await db.FilterListHistories.CountAsync());
     }
 

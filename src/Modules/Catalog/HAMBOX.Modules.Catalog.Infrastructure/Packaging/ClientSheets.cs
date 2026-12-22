@@ -344,6 +344,13 @@ internal static partial class ClientSheets
             errors.Add($"Visible must be yes or no, not '{visible}'.");
         }
 
+        var searchBox = Get(r, "SearchBox");
+        var isSearchable = CatalogImportText.YesNo(searchBox);
+        if (searchBox.Length > 0 && isSearchable is null)
+        {
+            errors.Add($"SearchBox must be yes or no, not '{searchBox}'.");
+        }
+
         var sortOrder = OptionalInt(Get(r, "SortOrder"));
         if (CatalogImportParser.SortOrderProblem(Get(r, "SortOrder")) is { } problem)
         {
@@ -360,7 +367,7 @@ internal static partial class ClientSheets
             CatalogImportParser.RowNumber(r, i), Get(r, "CategorySlug"), CatalogImportParser.NullIfEmpty(Get(r, "FilterKey")), operation, sortOrder, isVisible,
             CatalogImportParser.NullIfEmpty(Get(r, "NameEN")), CatalogImportParser.NullIfEmpty(Get(r, "NameAR")),
             CatalogImportParser.NullIfEmpty(Get(r, "ShowWhenFilter")), values.Length == 0 ? null : values,
-            List(Get(r, "ClearFields")), errors);
+            List(Get(r, "ClearFields")), errors, isSearchable);
     }).ToList();
 
     // ---------- Pricing ----------

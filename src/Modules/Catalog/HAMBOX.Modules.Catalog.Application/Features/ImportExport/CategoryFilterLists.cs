@@ -12,7 +12,7 @@ public sealed class CategoryFilterLists(IEnumerable<CategoryFacetSetting> settin
     private readonly Dictionary<Guid, IReadOnlyList<CategoryFilterInput>> _own = settings
         .GroupBy(s => s.CategoryId)
         .ToDictionary(g => g.Key, g => (IReadOnlyList<CategoryFilterInput>)g.OrderBy(s => s.SortOrder)
-            .Select(s => new CategoryFilterInput(s.GroupKey, s.DisplayNameEn, s.DisplayNameAr, s.IsVisible, s.DependsOnGroupKey, s.GetDependsOnValues()))
+            .Select(s => new CategoryFilterInput(s.GroupKey, s.DisplayNameEn, s.DisplayNameAr, s.IsVisible, s.DependsOnGroupKey, s.GetDependsOnValues(), s.IsSearchable))
             .ToList());
 
     public IEnumerable<string> StoredKeys => _own.Values.SelectMany(l => l).Select(i => i.GroupKey);

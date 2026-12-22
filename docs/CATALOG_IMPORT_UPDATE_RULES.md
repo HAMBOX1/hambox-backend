@@ -64,6 +64,7 @@ and the export have the same columns, and importing an untouched export changes 
   - `Operation`: blank adds the filter or changes what the row fills in, `Remove`, `Exclude` (stays, hidden), `Replace` (the file's
     rows are the whole list), `Inherit` (drop the own list). The first change to a category that inherits starts from the list it follows.
   - `ShowWhenFilter` + `ShowWhenValues` show a filter only when another one has one of these values.
+  - `SearchBox` (yes/no) puts a search box inside the filter on the store. It is off unless asked for; a file without the column keeps it.
   - Unknown categories, filters and values are errors. The file runs whole or not at all, and needs `Catalog.Categories.Edit` as well.
 - An export from the products page covers the ticked products, else everything the filters match on every page, else the catalog.
 

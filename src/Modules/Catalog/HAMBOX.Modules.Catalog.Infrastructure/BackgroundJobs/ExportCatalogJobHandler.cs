@@ -177,14 +177,14 @@ internal sealed class ExportCatalogJobHandler(
             if (lists.Own(id) is not { } own)
             {
                 var state = lists.SourceFor(id) is { } source ? $"Inherited from {Slug(source)}" : "Not set: every filter is shown";
-                rows.Add([Slug(id), name, state, "", "", "", "", "", "", "", "", "", ""]);
+                rows.Add([Slug(id), name, state, "", "", "", "", "", "", "", "", "", "", ""]);
                 continue;
             }
 
             rows.AddRange(own.Select((f, i) => new[]
             {
                 Slug(id), name, "Own", f.GroupKey, names.GetValueOrDefault(f.GroupKey, "(no longer exists)"), (i + 1).ToString(), f.IsVisible ? "yes" : "no",
-                f.DisplayNameEn ?? "", f.DisplayNameAr ?? "", f.DependsOnGroupKey ?? "", string.Join("|", f.DependsOnValues ?? []), "", "",
+                f.DisplayNameEn ?? "", f.DisplayNameAr ?? "", f.DependsOnGroupKey ?? "", string.Join("|", f.DependsOnValues ?? []), f.IsSearchable ? "yes" : "no", "", "",
             }));
         }
 

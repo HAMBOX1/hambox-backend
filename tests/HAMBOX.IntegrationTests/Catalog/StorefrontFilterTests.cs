@@ -97,6 +97,7 @@ public sealed class StorefrontFilterTests(CatalogImportHarness harness) : IClass
         List(games, ("genre", null, null), ("region", null, null));
         List(dlc, ("genre", null, null), ("region", null, null));
         List(pass, ("duration", null, null), ("region", null, null), ("auto-renew", null, null));
+        db.Add(CategoryFacetSetting.Create(ps, "genre", null, null, 0, true, isSearchable: true));
         List(xbox, ("genre", null, null), ("duration", "region", ["us"]), ("region", null, null));
         await db.SaveChangesAsync();
     }
@@ -127,6 +128,13 @@ public sealed class StorefrontFilterTests(CatalogImportHarness harness) : IClass
         string.Join(", ", panel.Groups.Single(g => g.Key == key).Options.Select(o => $"{o.Label}={o.Count}"));
 
     private static string[] Keys(StorefrontFilterPanelDto panel) => panel.Groups.Select(g => g.Key).ToArray();
+
+    [Fact]
+    public async Task OnlyAFilterTheAdminAskedFor_GetsASearchBox()
+    {
+        Assert.All((await PanelAsync(new(CategoryIds: In("Xbox Games")))).Groups, g => Assert.False(g.IsSearchable));
+        Assert.True((await PanelAsync(new(CategoryIds: In("PlayStation")))).Groups.Single(g => g.Key == "genre").IsSearchable);
+    }
 
     // ---------- one variant has to answer everything ----------
 
