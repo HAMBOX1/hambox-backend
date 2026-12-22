@@ -1,12 +1,14 @@
 # Catalog change history and restore
 
 ## What is recorded
-Every save of a product, variant, option, image, instruction, category, internal category, filter, template or supplier
-link writes its before and after values in the same transaction (`CatalogHistoryInterceptor`). Saves of one request, or of
+Every save of a product, variant, option, image, instruction, category, internal category, filter or template writes its before and after values in the same transaction (`CatalogHistoryInterceptor`). Saves of one request, or of
 one import, form one operation with a user, time, source and file. A save that fails or changes nothing leaves no history.
 
 Never recorded: codes, batches, reservations, stock counts, orders, payments. A new catalog table must be added to
 `CatalogHistoryModel` or to the list in `EveryTableIsEitherInTheHistoryOrLeftOutOnPurpose`, or that test fails.
+
+Supplier links are recorded when an import, a move or a merge changes them. Links edited by hand on the Suppliers page
+are not recorded yet; a restore still notices such an edit and does not overwrite it.
 
 Changes made directly in the database, and changes from before the deployment, are not in the history.
 

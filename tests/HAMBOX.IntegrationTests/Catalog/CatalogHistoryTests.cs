@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Features.Categories.DeleteCategory;
 using HAMBOX.Modules.Catalog.Application.Features.Filters;
 using HAMBOX.Modules.Catalog.Application.Features.History;
 using HAMBOX.Modules.Catalog.Application.Features.Inventory;
+using HAMBOX.Modules.Catalog.Application.Features.Products.BulkProducts;
 using HAMBOX.Modules.Catalog.Application.Features.Products.DeleteProduct;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Collections;
@@ -479,6 +481,80 @@ public sealed class CatalogHistoryTests(CatalogImportHarness harness, ITestOutpu
 
         await harness.RestoreAsync(new(first.Id, CatalogRestoreScope.BackToBefore));
         Assert.Equal(before, await StateAsync());
+    }
+
+    /// <summary>The sheets and bulk actions people really use, through their own handlers: each has to be recorded in full.</summary>
+    [Theory]
+    [InlineData("pricing sheet")]
+    [InlineData("category sheet")]
+    [InlineData("internal category sheet")]
+    [InlineData("filter sheet")]
+    [InlineData("bulk variants")]
+    [InlineData("bulk old price")]
+    [InlineData("bulk internal category")]
+    [InlineData("bulk badge")]
+    public async Task UndoingARealSheetOrBulkAction_BringsBackTheExactState(string what)
+    {
+        var seed = await SeedAsync();
+        var admin = new CatalogImportHarness.Admin();
+        var collectionId = Guid.Empty;
+        await DoAsync("Setup", db =>
+        {
+            var extra = ProductCollection.Create($"Extra {seed.Tag}");
+            var filter = FilterDefinition.Create($"genre-{seed.Tag}", $"Genre {seed.Tag}", null);
+            collectionId = extra.Id;
+            db.AddRange(extra, filter, FilterValue.Create(filter.Id, "action", "Action", null, 0));
+            return Task.CompletedTask;
+        });
+        var before = await StateAsync();
+
+        BulkProductsRequest Bulk(string action) => new([seed.ProductId], null, null, null, false, action, null, null, 20m, collectionId, BadgeTextEn: "Hot");
+        async Task Send<T>(Func<CatalogDbContext, Task<HAMBOX.SharedKernel.Results.Result<T>>> send)
+        {
+            await using var db = harness.NewContext();
+            var result = await send(db);
+            Assert.True(result.IsSuccess, result.IsFailure ? result.Error.Description : null);
+        }
+
+        switch (what)
+        {
+            case "pricing sheet":
+                (await harness.ImportAsync(
+                    CatalogImportHarness.Sheet("Pricing", Row(("SKU", seed.VariantSku), ("Currency", "USD"), ("Cost Price", "3"), ("Normal Price", "9"), ("Sale Price", "7"), ("Elite Price", "6"))),
+                    CatalogImportEntityType.Pricing)).AssertCompleted();
+                break;
+            case "category sheet":
+                (await harness.ImportAsync(
+                    CatalogImportHarness.Sheet("Categories", Row(("CategoryKey", seed.Slug), ("SortOrder", "42")), Row(("NameEN", $"Sub {seed.Tag}"), ("CategoryKey", $"sub-{seed.Tag}"), ("ParentCategoryKey", seed.Slug))),
+                    CatalogImportEntityType.Categories)).AssertCompleted();
+                break;
+            case "internal category sheet":
+                (await harness.ImportAsync(
+                    CatalogImportHarness.Sheet("Collections", Row(("Name", $"Extra {seed.Tag}"), ("Description", "new"), ("SortOrder", "5"))),
+                    CatalogImportEntityType.Collections)).AssertCompleted();
+                break;
+            case "filter sheet":
+                await Send(db => new ImportProductFiltersCommandHandler(db, admin).Handle(
+                    new ImportProductFiltersCommand(
+                        new FilterSheet(["ProductId", $"Genre {seed.Tag}"], [[seed.ProductId.ToString(), "Action, Racing"]]),
+                        "filters.xlsx", seed.Tag, FilterAssignMode.Merge, AllowNewValues: true, Apply: true), CancellationToken.None));
+                break;
+            case "bulk variants":
+                await Send(db => new BulkUpdateProductVariantsCommandHandler(db, admin).Handle(
+                    new BulkUpdateProductVariantsCommand(seed.ProductId, [seed.VariantId], 33m, ProductVariantStatus.Inactive), CancellationToken.None));
+                break;
+            default:
+                await Send(db => new BulkProductsCommandHandler(db, null!, admin).Handle(
+                    new BulkProductsCommand(Bulk(what switch { "bulk old price" => "set-old-price", "bulk badge" => "set-badge", _ => "assign-collection" })), CancellationToken.None));
+                break;
+        }
+
+        var changed = await StateAsync();
+        Assert.NotEqual(before, changed);
+        await harness.RestoreAsync(new((await LastAsync()).Id));
+        Assert.Equal(before, await StateAsync());
+        await harness.RestoreAsync(new((await LastAsync()).Id));
+        Assert.Equal(changed, await StateAsync());
     }
 
     [Fact]

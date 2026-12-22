@@ -87,7 +87,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
     }
 
-    private sealed class Admin : ICurrentUserService
+    internal sealed class Admin : ICurrentUserService
     {
         public string? UserId => "admin-1";
         public string? DisplayName => "Test Admin";
