@@ -25,7 +25,7 @@ nothing here is deployed until it says so.
 | 3 | Warn when a sheet has a column that is not used (a price column in the Products sheet is ignored; prices go in the Pricing sheet) | Done for the client's sheets, deployed 2026-12-22 |
 | 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Mostly done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md. A category's products do not include those of its sub-categories. Missing: sale, compare-at and dates are read-only in the prices list (change them with Bulk Edit or Excel); no currency or pricing mode column; the two category pages export everything, not a selection; sort order by dragging or Excel only; wizard and row messages in English |
 | 6 | Filter Lists & Order Excel round trip, variants' filter values and purchase limits in Excel | Done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md. Error messages of the import are in English |
-| 7–8 | Storefront filter logic and experience | Not started |
+| 7–8 | Storefront filter logic and experience: several categories, same-variant matching, counts, phone panel, shareable address, admin preview | Mostly done, not deployed yet. See CATALOG_STOREFRONT_FILTERS.md. Missing: showing an empty public category on purpose (with section 9); real filter lists are still to be entered: with no default list, All Items shows every filter that has products |
 | 9 | Hybrid 03 navigation | Not started |
 | all | Arabic text for the import wizard and its messages | Not started |
 
@@ -46,5 +46,5 @@ Tests are in `tests/HAMBOX.IntegrationTests/Catalog/CatalogImportExecutionTests.
 | 11 | Orders, fulfilment and publication statuses kept | Statuses: covered. Orders on a structural move: `AMovedVariant_TakesItsOpenBusinessWithIt_AndLeavesHistoryAlone`. A paid order after a move: `APaidOrder_IsStillDelivered_WhenItsVariantMovedToAnotherProductMeanwhile`. The import never writes orders; no dedicated test |
 | 12 | 10,000 rows | `TenThousandRows_ImportAndReimport` (create, unchanged, update) |
 
-Appendix B (filter configuration): lists, order, names, conditions and values can be imported (section 6); entering the real configuration and
-the storefront logic (sections 7–8) are not done. Appendix D (navigation): not started.
+Appendix B (filter configuration): lists, order, names, conditions and values can be imported (section 6); the storefront logic is
+done (sections 7–8, `StorefrontFilterTests`); entering the real configuration is not. Appendix D (navigation): not started.
