@@ -8,7 +8,7 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Packaging;
 internal sealed class FilterSheetCodec : IFilterSheetCodec
 {
     private const int MaxRows = 50_000;
-    private const int MaxColumns = 60;
+    private const int MaxColumns = 200;
 
     public FilterSheet Read(Stream stream, string fileName)
     {
@@ -41,11 +41,12 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
                 return new FilterSheet([], []);
             }
 
-            var columns = Math.Min(used.ColumnCount(), MaxColumns);
+            var columns = used.LastColumn().ColumnNumber();
+            CheckSize(used.RowCount(), columns);
             var firstRow = used.FirstRow().RowNumber();
             var header = Enumerable.Range(1, columns).Select(c => worksheet.Cell(firstRow, c).GetString().Trim()).ToList();
             var rows = new List<IReadOnlyList<string>>();
-            for (var r = firstRow + 1; r <= used.LastRow().RowNumber() && rows.Count < MaxRows; r++)
+            for (var r = firstRow + 1; r <= used.LastRow().RowNumber(); r++)
             {
                 var cells = Enumerable.Range(1, columns).Select(c => worksheet.Cell(r, c).GetString().Trim()).ToList();
                 if (cells.Any(c => c.Length > 0))
@@ -72,13 +73,22 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
             return new FilterSheet([], []);
         }
 
-        var header = records[0].Take(MaxColumns).Select(c => c.Trim()).ToList();
+        CheckSize(records.Count, records[0].Count);
+        var header = records[0].Select(c => c.Trim()).ToList();
         var rows = records.Skip(1)
             .Where(r => r.Any(c => c.Trim().Length > 0))
-            .Take(MaxRows)
-            .Select(r => (IReadOnlyList<string>)Enumerable.Range(0, header.Count).Select(i => i < r.Count ? r[i].Trim() : string.Empty).ToList())
+            .Select(r => (IReadOnlyList<string>)Enumerable.Range(0, header.Count).Select(i => i < r.Count ? Unescape(r[i].Trim()) : string.Empty).ToList())
             .ToList();
         return new FilterSheet(header, rows);
+    }
+
+    /// <summary>A sheet that is too big is refused: reading a part of it would pass for the whole.</summary>
+    private static void CheckSize(int rows, int columns)
+    {
+        if (rows - 1 > MaxRows || columns > MaxColumns)
+        {
+            throw new InvalidDataException($"The sheet is too big: at most {MaxRows:N0} rows and {MaxColumns} columns. Split it into smaller files.");
+        }
     }
 
     /// <summary>RFC 4180 style CSV: quoted cells, doubled quotes, commas or semicolons, CRLF or LF.</summary>
@@ -190,10 +200,14 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
         return Encoding.UTF8.GetBytes(builder.ToString());
     }
 
+    /// <summary>Takes off the quote mark <see cref="Escape"/> puts before a formula sign.</summary>
+    private static string Unescape(string value) => value is ['\'', '=' or '+' or '@' or '\'', ..] ? value[1..] : value;
+
     private static string Escape(string value)
     {
         // A cell starting with = + - @ would be run as a formula when the CSV is opened in Excel; prefix it with a quote mark.
-        if (value.Length > 0 && value[0] is '=' or '+' or '@')
+        // A text that already starts with one gets another, so that reading it back never takes away its own.
+        if (value.Length > 0 && (value[0] is '=' or '+' or '@' || value is ['\'', '=' or '+' or '@' or '\'', ..]))
         {
             value = "'" + value;
         }

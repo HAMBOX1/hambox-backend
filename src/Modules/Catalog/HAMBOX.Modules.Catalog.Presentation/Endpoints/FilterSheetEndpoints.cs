@@ -51,18 +51,20 @@ internal static class FilterSheetEndpoints
                 [FromForm] FilterAssignMode mode,
                 [FromForm] bool allowNewValues,
                 [FromForm] bool apply,
+                [FromForm] string? fingerprint,
                 ISender sender,
                 IFilterSheetCodec codec) =>
-            await ImportAsync(file, codec, sheet => new ImportProductFiltersCommand(sheet.Sheet, file.FileName, sheet.Hash, mode, allowNewValues, apply), sender))
+            await ImportAsync(file, codec, sheet => new ImportProductFiltersCommand(sheet.Sheet, file.FileName, sheet.Hash, mode, allowNewValues, apply, fingerprint), sender))
             .RequirePermission(PermissionConstants.Catalog.Products.Edit)
             .DisableAntiforgery();
 
         group.MapPost("import/definitions", async Task<IResult> (
                 IFormFile file,
                 [FromForm] bool apply,
+                [FromForm] string? fingerprint,
                 ISender sender,
                 IFilterSheetCodec codec) =>
-            await ImportAsync(file, codec, sheet => new ImportFilterDefinitionsCommand(sheet.Sheet, file.FileName, sheet.Hash, apply), sender))
+            await ImportAsync(file, codec, sheet => new ImportFilterDefinitionsCommand(sheet.Sheet, file.FileName, sheet.Hash, apply, fingerprint), sender))
             .RequirePermission(PermissionConstants.Catalog.Categories.Edit)
             .DisableAntiforgery();
 
