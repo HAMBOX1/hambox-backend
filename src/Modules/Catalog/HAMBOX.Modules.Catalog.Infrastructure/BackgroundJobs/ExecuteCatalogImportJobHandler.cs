@@ -177,6 +177,22 @@ internal sealed class ExecuteCatalogImportJobHandler(
         }
 
         await supplierLinks.MoveAsync(moves, cancellationToken, sourcesRemain: true);
+        await PointOldLinksAsync(moves, cancellationToken);
+    }
+
+    /// <summary>A product that these moves left without variants leads to where they went, as long as that is one place; one that got some stands for itself again.</summary>
+    private async Task PointOldLinksAsync(IReadOnlyList<VariantMove> moves, CancellationToken cancellationToken)
+    {
+        var went = moves.ToLookup(m => m.FromProductId, m => m.ToProductId);
+        foreach (var ids in moves.SelectMany(m => new[] { m.FromProductId, m.ToProductId }).Distinct().Chunk(1000))
+        {
+            var selling = await catalogDb.ProductVariants.Where(v => ids.Contains(v.ProductId)).Select(v => v.ProductId).Distinct().ToListAsync(cancellationToken);
+            foreach (var product in await catalogDb.Products.Where(p => ids.Contains(p.Id)).ToListAsync(cancellationToken))
+            {
+                var targets = went[product.Id].Distinct().ToList();
+                product.SetMovedTo(!selling.Contains(product.Id) && targets.Count == 1 ? targets[0] : null);
+            }
+        }
     }
 
     /// <summary>Carts and alerts are operational, not catalog data: the import has committed, so a failure here is logged and can be repeated.</summary>

@@ -38,3 +38,6 @@ one history entry that can be restored).
 Variant rows use the same columns as parents. A blank cell changes nothing. `ClearFields` makes the field inherit again.
 A name cell is only taken as an own name when the `OwnFields` column names it, because older files carry a computed name there.
 `OwnFields` lists what the variant doesn't inherit.
+
+Moving variants with a sheet points the old link of an emptied product to the new one, like the dashboard does. It does not keep what
+a variant took from its old product: the sheet says what the variant is, and the rest follows the new parent.

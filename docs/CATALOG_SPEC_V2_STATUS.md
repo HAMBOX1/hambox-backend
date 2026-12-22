@@ -43,7 +43,7 @@ Tests are in `tests/HAMBOX.IntegrationTests/Catalog/CatalogImportExecutionTests.
 | 8 | Blank cells keep values | `StatusOnlySheet_ChangesNothingButTheStatus`, `ACategorySheet_KeepsBlankCells_AppliesOrder_AndRefusesALoop` |
 | 9 | Invalid relations rejected, nothing partial | `InvalidRows_BlockTheWholeImportUnlessPartialIsApproved`, `AnOptionOfAConditionalGroup_NeedsTheOptionThatRevealsIt` |
 | 10 | English and Arabic variant names | `AVariantRow_SavesContentOfItsOwn_RoundTrips_AndFollowsAgainWhenCleared`, `VariantContentTests` |
-| 11 | Orders, fulfilment and publication statuses kept | Statuses: covered. Orders on a structural move: `AMovedVariant_TakesItsOpenBusinessWithIt_AndLeavesHistoryAlone`. The import never writes orders; no dedicated test |
+| 11 | Orders, fulfilment and publication statuses kept | Statuses: covered. Orders on a structural move: `AMovedVariant_TakesItsOpenBusinessWithIt_AndLeavesHistoryAlone`. A paid order after a move: `APaidOrder_IsStillDelivered_WhenItsVariantMovedToAnotherProductMeanwhile`. The import never writes orders; no dedicated test |
 | 12 | 10,000 rows | `TenThousandRows_ImportAndReimport` (create, unchanged, update) |
 
 Appendix B (filter configuration) and Appendix D (navigation): not started.

@@ -4,6 +4,7 @@ using HAMBOX.Modules.Commerce.Domain.Account;
 using HAMBOX.Modules.Commerce.Domain.Business;
 using HAMBOX.Modules.Commerce.Domain.Carts;
 using HAMBOX.Modules.Commerce.Domain.Memberships;
+using HAMBOX.Modules.Commerce.Domain.Orders;
 using HAMBOX.Modules.Commerce.Domain.Promotions;
 using HAMBOX.Modules.Commerce.Domain.Rewards;
 using HAMBOX.Modules.Commerce.Infrastructure.Persistence;
@@ -34,6 +35,15 @@ public sealed class VariantRelocationTests : IAsyncLifetime
         await db.Database.EnsureDeletedAsync();
     }
 
+    private async Task<string> OrdersAsync()
+    {
+        await using var db = Open();
+        var model = db.Model;
+        string Table(Type type) => $"[{model.FindEntityType(type)!.GetSchema()}].[{model.FindEntityType(type)!.GetTableName()}]";
+        return await db.Database.SqlQueryRaw<string>(
+            $"SELECT CONCAT((SELECT * FROM {Table(typeof(Order))} ORDER BY Id FOR JSON PATH), (SELECT * FROM {Table(typeof(OrderItem))} ORDER BY Id FOR JSON PATH)) AS [Value]").SingleAsync();
+    }
+
     [Fact]
     public async Task AMovedVariant_TakesItsOpenBusinessWithIt_AndLeavesHistoryAlone()
     {
@@ -44,19 +54,25 @@ public sealed class VariantRelocationTests : IAsyncLifetime
         BusinessQuote open = Quote("Q-1"), declined = Quote("Q-2");
         declined.Send();
         declined.Decline(DateTimeOffset.UtcNow);
+        var order = Order.Create("u", "O-1", "u@example.test", "EG", "card", 10m, 0m, 0m, 10m,
+            [(from, "Old product", 1, 10m, moved, "SKU-M", Guid.NewGuid(), Guid.NewGuid(), 4m, null)]);
         var cart = ShoppingCart.CreateForUser("u");
         cart.AddOrUpdateItem(from, 1, 5m, moved);
         cart.AddOrUpdateItem(from, 1, 5m, stays);
+        string before;
         await using (var db = Open())
         {
-            db.AddRange(open, declined, cart,
+            db.AddRange(open, declined, order, cart,
                 CustomerAlertSubscription.CreateForUser("u", default, moved, from, null),
                 RewardItem.Create(from, moved, 100, null, null, null, false, 0, true, null, null), RewardItem.Create(from, stays, 100, null, null, null, false, 0, true, null, null),
                 BusinessPrice.Create(null, from, moved, 1, 4m, null, null), BusinessPrice.Create(null, from, null, 1, 4m, null, null));
             await db.SaveChangesAsync();
+            before = await OrdersAsync();
+            Assert.Contains(moved.ToString(), before, StringComparison.OrdinalIgnoreCase);
             await new CommerceVariantRelocator(db).MoveVariantAsync(moved, to);
         }
 
+        Assert.Equal(before, await OrdersAsync()); // every column of the order and its lines
         await using var read = Open();
         Assert.Equal(to, (await read.CartItems.SingleAsync(c => c.ProductVariantId == moved)).ProductId);
         Assert.Equal(from, (await read.CartItems.SingleAsync(c => c.ProductVariantId == stays)).ProductId);

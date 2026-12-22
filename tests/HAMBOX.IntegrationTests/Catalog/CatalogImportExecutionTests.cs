@@ -928,4 +928,32 @@ public sealed class CatalogImportExecutionTests(CatalogImportHarness harness, Xu
         Assert.Contains((variantId, target.ProductId), harness.Relocator.Moved);
         Assert.True(await check.InventoryAuditLogs.AnyAsync(l => l.VariantId == variantId && l.ProductId == target.ProductId));
     }
+    /// <summary>The same promise the dashboard's move makes: a product that a sheet leaves empty leads to where its variants went.</summary>
+    [Fact]
+    public async Task MovingEveryVariantAway_LeadsOldLinksToTheNewProduct_OnlyWhenThereIsOne()
+    {
+        var seed = await SeedAsync();
+        var target = await SeedAsync();
+        Dictionary<string, string> Move(int index, string parent, string duration) => Row(
+            ("SKU", seed.VariantSkus[index]), ("RecordType", "Variant"), ("ParentSKU", parent), ("VariantOptions", $"Duration={duration}"), ("Operation", "Move"));
+        async Task<Guid?> LeadsToAsync(Guid product)
+        {
+            await using var db = harness.NewContext();
+            return (await db.Products.SingleAsync(p => p.Id == product)).MovedToProductId;
+        }
+
+        (await harness.ImportAsync(CatalogImportHarness.ProductSheet(Move(0, target.ParentSku, "24 Months")))).AssertCompleted();
+        if (seed.VariantIds.Length > 1)
+        {
+            Assert.Null(await LeadsToAsync(seed.ProductId)); // it still sells the others
+            (await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+                Enumerable.Range(1, seed.VariantIds.Length - 1).Select(i => Move(i, target.ParentSku, $"{30 + i} Months")).ToArray()))).AssertCompleted();
+        }
+
+        Assert.Equal(target.ProductId, await LeadsToAsync(seed.ProductId));
+
+        // One comes home: the product sells again, so its own link is its own.
+        (await harness.ImportAsync(CatalogImportHarness.ProductSheet(Move(0, seed.ParentSku, "24 Months")))).AssertCompleted();
+        Assert.Null(await LeadsToAsync(seed.ProductId));
+    }
 }
