@@ -65,7 +65,8 @@ internal sealed class CartResponseBuilder
             _currentUserService.IsAuthenticated,
             _currentUserService.UserId,
             countryCode,
-            cancellationToken);
+            cancellationToken,
+            catalog: _catalogDbContext);
 
         var evaluation = await _promotionEngine.EvaluateAsync(context, cancellationToken);
         return CommerceMapper.ToCartDto(cart, guestSessionId, products, variants, evaluation, attributes, imageUrls);
@@ -91,7 +92,8 @@ internal sealed class CartResponseBuilder
             _currentUserService.UserId,
             countryCode,
             cancellationToken,
-            taxRateOverridePercent);
+            taxRateOverridePercent,
+            _catalogDbContext);
 
         var evaluation = await _promotionEngine.EvaluateAsync(context, cancellationToken);
 

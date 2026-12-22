@@ -121,6 +121,31 @@ public sealed partial class ProductVariant
         ExemptMembersFromPurchaseLimits = false;
     }
 
+    /// <summary>Takes over everything another variant says about itself (a copy of it says the same).</summary>
+    public void CopyContentFrom(ProductVariant other)
+    {
+        SetNames(other.NameEn, other.NameAr);
+        SetDescriptions(other.DescriptionEn, other.DescriptionAr);
+        SetAdditionalDescriptionAr(other.AdditionalDescriptionAr);
+        SetImage(other.ImageUrl);
+        SetCategory(other.CategoryId);
+        SetCategories(other.HasOwnCategories ? other.Categories.Select(c => c.CategoryId) : null);
+        SetCollections(other.HasOwnCollections ? other.Collections.Select(c => c.CollectionId) : null);
+        foreach (var filter in other.Filters)
+        {
+            SetFilter(filter.FilterId, other.FilterValues.Where(v => v.FilterId == filter.FilterId).Select(v => v.FilterValueId));
+        }
+
+        if (other.HasOwnLimits)
+        {
+            SetLimits(other.MaxQuantityPerOrder, other.MaxQuantityPerUserPerDay, other.RequiresManualReview, other.ExemptMembersFromPurchaseLimits);
+        }
+        else
+        {
+            InheritLimits();
+        }
+    }
+
     private static string? Own(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
     /// <summary>Links that stay are the same rows, so nothing is deleted and added again for no reason.</summary>

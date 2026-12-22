@@ -116,8 +116,8 @@ internal sealed class GetProductVariantsQueryHandler : IRequestHandler<GetProduc
                 .ToList();
             var nameEnValues = selected.Select(o => o.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var nameArValues = selected.Select(o => o.LabelAr).Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var nameEn = nameEnValues.Count > 0 ? string.Join(" - ", nameEnValues) : v.Sku;
-            var nameAr = nameArValues.Count == selected.Count && nameArValues.Count > 0 ? string.Join(" - ", nameArValues) : null;
+            var nameEn = v.NameEn ?? (nameEnValues.Count > 0 ? string.Join(" - ", nameEnValues) : v.Sku);
+            var nameAr = v.NameAr ?? (nameArValues.Count == selected.Count && nameArValues.Count > 0 ? string.Join(" - ", nameArValues) : null);
             var isComplete = VariantCompleteness.IsComplete(optionIdList, groups, validKeys);
             var missing = isComplete ? null : VariantCombinationHelper.FindMissingGroups(optionIdList, groups).Select(g => g.DisplayName).ToList();
             stock.TryGetValue(v.Id, out var s);

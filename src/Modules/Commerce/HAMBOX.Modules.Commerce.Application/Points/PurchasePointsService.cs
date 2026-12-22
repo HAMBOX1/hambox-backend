@@ -265,12 +265,22 @@ public sealed class PurchasePointsService(
             categories = await catalog.Products.AsNoTracking()
                 .Where(p => ids.Contains(p.Id))
                 .ToDictionaryAsync(p => p.Id, p => p.CategoryId, cancellationToken);
+
+            // A variant with a category of its own earns by that category.
+            var variantIds = order.Items.Where(i => i.ProductVariantId.HasValue).Select(i => i.ProductVariantId!.Value).Distinct().ToList();
+            foreach (var own in await catalog.ProductVariants.AsNoTracking()
+                         .Where(v => v.CategoryId != null && variantIds.Contains(v.Id))
+                         .Select(v => new { v.Id, v.CategoryId }).ToListAsync(cancellationToken))
+            {
+                categories[own.Id] = own.CategoryId!.Value;
+            }
         }
 
         return order.Items
             .Select(i => new StarsEarnLine(
                 i.ProductId,
-                i.ProductId is { } id && categories.TryGetValue(id, out var cat) ? cat : null,
+                i.ProductVariantId is { } variantId && categories.TryGetValue(variantId, out var own) ? own
+                    : i.ProductId is { } id && categories.TryGetValue(id, out var cat) ? cat : null,
                 i.Quantity,
                 i.LineTotal))
             .ToList();

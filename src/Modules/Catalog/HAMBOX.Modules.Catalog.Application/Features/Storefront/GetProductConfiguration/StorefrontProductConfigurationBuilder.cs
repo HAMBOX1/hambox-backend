@@ -64,7 +64,13 @@ internal static class StorefrontProductConfigurationBuilder
                 optionIds,
                 isCompleteCombination,
                 v.DescriptionHtml,
-                v.ShowDescriptionInline);
+                v.ShowDescriptionInline,
+                v.AdditionalDescriptionAr,
+                v.NameEn,
+                v.NameAr,
+                v.DescriptionEn,
+                v.DescriptionAr,
+                v.ImageUrl);
         }).ToList();
 
         return new StorefrontProductConfigurationDto(product.Id, product.Price, optionGroupDtos, variantDtos);

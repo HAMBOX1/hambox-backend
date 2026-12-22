@@ -43,6 +43,8 @@ internal sealed class DeleteCollectionCommandHandler : IRequestHandler<DeleteCol
             .Where(pc => pc.CollectionId == request.Id)
             .ToListAsync(cancellationToken);
         _dbContext.ProductCollectionItems.RemoveRange(items);
+        _dbContext.VariantCollectionItems.RemoveRange(
+            await _dbContext.VariantCollectionItems.Where(vc => vc.CollectionId == request.Id).ToListAsync(cancellationToken));
 
         _dbContext.ProductCollections.Remove(collection);
         await _dbContext.SaveChangesAsync(cancellationToken);

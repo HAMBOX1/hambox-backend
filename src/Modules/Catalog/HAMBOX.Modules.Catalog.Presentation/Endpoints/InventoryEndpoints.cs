@@ -121,6 +121,14 @@ internal static class InventoryEndpoints
                 body.LowStockThreshold, body.OptionIds, body.CostPrice, body.MemberPrice)))
             .RequirePermission(PermissionConstants.Catalog.Inventory.Edit);
 
+        group.MapGet("/variants/{variantId:guid}/content", async (Guid variantId, ISender sender) =>
+            await Send(sender, new GetVariantContentQuery(variantId)))
+            .RequirePermission(PermissionConstants.Catalog.Inventory.View);
+
+        group.MapPut("/variants/{variantId:guid}/content", async (Guid variantId, [FromBody] VariantContentInput body, ISender sender) =>
+            await SendEmpty(sender, new SetVariantContentCommand(variantId, body)))
+            .RequirePermission(PermissionConstants.Catalog.Inventory.Edit);
+
         group.MapPut("/variants/{variantId:guid}/description", async (
             Guid variantId,
             [FromBody] SetVariantDescriptionRequest body,

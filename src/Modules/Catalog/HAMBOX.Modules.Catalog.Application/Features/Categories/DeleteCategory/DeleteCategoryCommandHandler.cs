@@ -27,7 +27,9 @@ internal sealed class DeleteCategoryCommandHandler : IRequestHandler<DeleteCateg
         }
 
         var hasProducts = await _dbContext.Products.AnyAsync(p => p.CategoryId == request.Id, cancellationToken)
-            || await _dbContext.ProductCategories.AnyAsync(pc => pc.CategoryId == request.Id, cancellationToken);
+            || await _dbContext.ProductCategories.AnyAsync(pc => pc.CategoryId == request.Id, cancellationToken)
+            || await _dbContext.ProductVariants.AnyAsync(v => v.CategoryId == request.Id, cancellationToken)
+            || await _dbContext.VariantCategories.AnyAsync(vc => vc.CategoryId == request.Id, cancellationToken);
         if (hasProducts)
         {
             return Result.Failure(new Error("Categories.HasProducts", "Cannot delete category with products"));

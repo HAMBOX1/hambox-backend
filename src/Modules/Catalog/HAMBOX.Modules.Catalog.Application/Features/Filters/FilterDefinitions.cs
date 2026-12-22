@@ -178,6 +178,7 @@ internal sealed class SaveFilterDefinitionCommandHandler(ICatalogDbContext db, I
         if (removed.Count > 0)
         {
             db.ProductFilterValues.RemoveRange(await db.ProductFilterValues.Where(p => removed.Contains(p.FilterValueId)).ToListAsync(cancellationToken));
+            db.VariantFilterValues.RemoveRange(await db.VariantFilterValues.Where(p => removed.Contains(p.FilterValueId)).ToListAsync(cancellationToken));
             db.FilterValues.RemoveRange(existing.Where(v => removed.Contains(v.Id)));
         }
 
@@ -207,6 +208,8 @@ internal sealed class DeleteFilterDefinitionCommandHandler(ICatalogDbContext db)
         }
 
         db.ProductFilterValues.RemoveRange(await db.ProductFilterValues.Where(p => p.FilterId == definition.Id).ToListAsync(cancellationToken));
+        db.VariantFilterValues.RemoveRange(await db.VariantFilterValues.Where(p => p.FilterId == definition.Id).ToListAsync(cancellationToken));
+        db.VariantFilters.RemoveRange(await db.VariantFilters.Where(p => p.FilterId == definition.Id).ToListAsync(cancellationToken));
         db.FilterValues.RemoveRange(definition.Values);
         db.CategoryFacetSettings.RemoveRange(await db.CategoryFacetSettings.Where(s => s.GroupKey == definition.Key).ToListAsync(cancellationToken));
         db.FilterDefinitions.Remove(definition);
