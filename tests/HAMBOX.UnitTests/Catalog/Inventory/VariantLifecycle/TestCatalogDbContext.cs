@@ -85,6 +85,11 @@ public sealed class TestCatalogDbContext(DbContextOptions<TestCatalogDbContext> 
         modelBuilder.Entity<OptionGroupTemplateOption>().HasKey(o => o.Id);
         modelBuilder.Entity<OptionDescriptionTemplate>().HasKey(t => t.Id);
         modelBuilder.Entity<ProductVariant>().HasKey(v => v.Id);
+        // Required, as in InventoryConfigurations: a filter taken off a variant is deleted.
+        modelBuilder.Entity<ProductVariant>().HasMany(v => v.Filters).WithOne().HasForeignKey(f => f.VariantId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProductVariant>().Navigation(v => v.Filters).HasField("_filters");
+        modelBuilder.Entity<ProductVariant>().HasMany(v => v.FilterValues).WithOne().HasForeignKey(f => f.VariantId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProductVariant>().Navigation(v => v.FilterValues).HasField("_filterValues");
         // Real composite key (matches InventoryConfigurations) — EF's convention can't infer this.
         modelBuilder.Entity<ProductVariantOption>().HasKey(vo => new { vo.VariantId, vo.OptionId });
         modelBuilder.Entity<InventorySupplier>().HasKey(s => s.Id);

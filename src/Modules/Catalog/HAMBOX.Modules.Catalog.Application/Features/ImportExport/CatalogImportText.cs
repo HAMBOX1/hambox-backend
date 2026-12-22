@@ -19,6 +19,14 @@ public static class CatalogImportText
 
     private static string Normalize(string? value) => (value ?? string.Empty).Replace("\r\n", "\n").Trim();
 
+    /// <summary>A yes/no cell; null when it is blank or anything else.</summary>
+    public static bool? YesNo(string value) => value.Trim().ToLowerInvariant() switch
+    {
+        "yes" or "y" or "true" or "1" or "نعم" => true,
+        "no" or "n" or "false" or "0" or "لا" => false,
+        _ => null,
+    };
+
     public static bool Names(IReadOnlyList<string>? fields, params string[] names) =>
         (fields ?? []).Any(f => names.Contains(f.Trim(), StringComparer.OrdinalIgnoreCase));
 }

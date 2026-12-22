@@ -1,4 +1,5 @@
 using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Application.Services;
 using HAMBOX.Modules.Catalog.Application.Features.Products;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -13,15 +14,16 @@ public static partial class CatalogImportMatcher
     private const int OptionLabelMaxLength = 200;
 
     private static readonly string[] ProductClearFields =
-        ["Description", "AdditionalDescription", "AdditionalCategories", "InternalCategories"];
+        ["Description", "AdditionalDescription", "AdditionalCategories", "InternalCategories", ParsedLimits.Field];
 
     private static readonly string[] VariantClearFields =
-        ["Name", "Description", "AdditionalDescription", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "VariantOptions"];
+        ["Name", "Description", "AdditionalDescription", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "VariantOptions", ParsedLimits.Field];
 
     private sealed record ExistingProduct(
         Guid Id, string NameEn, string NameAr, string DescriptionEn, string DescriptionAr,
         string? AdditionalDescriptionEn, string? AdditionalDescriptionAr, decimal Price, ProductStatus Status,
-        Guid CategoryId, string? ParentSku, int SortOrder, List<Guid> AdditionalCategoryIds, List<Guid> CollectionIds);
+        Guid CategoryId, string? ParentSku, int SortOrder, List<Guid> AdditionalCategoryIds, List<Guid> CollectionIds,
+        EffectiveLimits Limits);
 
     private sealed record ExistingGroup(
         Guid Id, Guid ProductId, Guid? ParentOptionId, string Key, string DisplayName, string? DisplayNameAr, int SortOrder, bool IsRequired);
@@ -68,7 +70,8 @@ public static partial class CatalogImportMatcher
                 p.Id, p.NameEn, p.NameAr, p.DescriptionEn, p.DescriptionAr, p.AdditionalDescriptionEn, p.AdditionalDescriptionAr,
                 p.Price, p.Status, p.CategoryId, p.ParentSku, p.SortOrder,
                 p.AdditionalCategories.Select(c => c.CategoryId).ToList(),
-                p.Collections.Select(c => c.CollectionId).ToList()))
+                p.Collections.Select(c => c.CollectionId).ToList(),
+                new EffectiveLimits(p.MaxQuantityPerOrder, p.MaxQuantityPerUserPerDay, p.RequiresManualReview, p.ExemptMembersFromPurchaseLimits)))
             .ToListAsync(cancellationToken);
         var deleted = await db.Products.IgnoreQueryFilters().AsNoTracking()
             .Where(p => p.IsDeleted)
@@ -463,6 +466,7 @@ public static partial class CatalogImportMatcher
             }
 
             UnknownClearFields(errors, row.ClearFields, ProductClearFields);
+            errors.AddRange(row.Limits?.Problems ?? []);
 
             ProductStatus? wanted = null;
             if (!string.IsNullOrWhiteSpace(row.Status))
@@ -572,11 +576,19 @@ public static partial class CatalogImportMatcher
                     lookalikes.Add($"'{row.NameEn}' ({lookalike.ParentSku ?? CatalogProductLookup.ShortCode(lookalike.Id)})");
                 }
 
-                result.Add(new(row, CatalogImportRowStatus.New, found?.Id, [], []));
+                result.Add(new(row with { NewLimits = row.Limits?.On(ParsedLimits.Unlimited) }, CatalogImportRowStatus.New, found?.Id, [], []));
                 continue;
             }
 
             var changes = ProductChanges(row, existing, scope);
+            var limits = CatalogImportText.Names(row.ClearFields, ParsedLimits.Field) ? ParsedLimits.Unlimited : existing.Limits;
+            limits = row.Limits?.On(limits) ?? limits;
+            if (limits != existing.Limits)
+            {
+                row = row with { NewLimits = limits };
+                changes.AddRange(ParsedLimits.Changes(existing.Limits, limits));
+            }
+
             result.Add(new(row, StatusOf(true, changes), existing.Id, [], [], changes));
         }
 
@@ -659,10 +671,11 @@ public static partial class CatalogImportMatcher
     {
         var own = await scope.Db.ProductVariants.AsNoTracking()
             .Where(v => v.NameEn != null || v.NameAr != null || v.DescriptionEn != null || v.DescriptionAr != null || v.AdditionalDescriptionAr != null
-                || v.ImageUrl != null || v.CategoryId != null || v.HasOwnCategories || v.HasOwnCollections)
+                || v.ImageUrl != null || v.CategoryId != null || v.HasOwnCategories || v.HasOwnCollections || v.HasOwnLimits)
             .Select(v => new
             {
-                v.Id, v.NameEn, v.NameAr, v.DescriptionEn, v.DescriptionAr, v.AdditionalDescriptionAr, v.ImageUrl, v.CategoryId, v.HasOwnCategories, v.HasOwnCollections,
+                v.Id, v.NameEn, v.NameAr, v.DescriptionEn, v.DescriptionAr, v.AdditionalDescriptionAr, v.ImageUrl, v.CategoryId, v.HasOwnCategories, v.HasOwnCollections, v.HasOwnLimits,
+                Limits = new EffectiveLimits(v.MaxQuantityPerOrder, v.MaxQuantityPerUserPerDay, v.RequiresManualReview, v.ExemptMembersFromPurchaseLimits),
                 Categories = v.Categories.Select(c => c.CategoryId).ToList(),
                 Collections = v.Collections.Select(c => c.CollectionId).ToList(),
             })
@@ -673,7 +686,8 @@ public static partial class CatalogImportMatcher
                 o.NameEn, o.NameAr, o.DescriptionEn, o.DescriptionAr, o.AdditionalDescriptionAr, o.ImageUrl,
                 o.CategoryId is { } category ? scope.CategorySlugById.GetValueOrDefault(category, category.ToString()) : null,
                 o.HasOwnCategories ? o.Categories.Select(id => scope.CategorySlugById.GetValueOrDefault(id, id.ToString())).ToList() : null,
-                o.HasOwnCollections ? o.Collections.Select(id => scope.CollectionNameById.GetValueOrDefault(id, id.ToString())).ToList() : null),
+                o.HasOwnCollections ? o.Collections.Select(id => scope.CollectionNameById.GetValueOrDefault(id, id.ToString())).ToList() : null,
+                o.HasOwnLimits ? o.Limits : null),
         }).ToList();
     }
 
@@ -783,6 +797,7 @@ public static partial class CatalogImportMatcher
             }
 
             UnknownClearFields(errors, row.ClearFields, VariantClearFields);
+            errors.AddRange(row.Limits?.Problems ?? []);
             if (row.Content is { } stated)
             {
                 CheckVariantContent(stated, scope, errors, issues);
@@ -893,10 +908,11 @@ public static partial class CatalogImportMatcher
                 unsavedNames++;
             }
 
+            var follows = Inherited(fileProduct, product, scope);
             row = row with
             {
-                Content = ContentChanges(
-                    row.Content ?? new(), existing is null ? null : row.ClearFields, existing?.Content ?? ExistingContent.Empty, Inherited(fileProduct, product, scope), contentChanges),
+                Content = ContentChanges(row.Content ?? new(), existing is null ? null : row.ClearFields, existing?.Content ?? ExistingContent.Empty, follows, contentChanges),
+                NewLimits = LimitChanges(row, existing?.Content.Limits, follows.Limits, contentChanges),
             };
             if (existing is null)
             {

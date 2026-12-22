@@ -32,7 +32,8 @@ public sealed record CatalogImportPlan(
     IReadOnlyList<CatalogImportPlanRow<ParsedOptionRow>> Options,
     IReadOnlyList<CatalogImportPlanRow<ParsedSupplierMappingRow>> SupplierMappings,
     IReadOnlyList<string> Warnings,
-    IReadOnlyList<CatalogImportPlanRow<ParsedPriceRow>>? Prices = null);
+    IReadOnlyList<CatalogImportPlanRow<ParsedPriceRow>>? Prices = null,
+    FilterListPlan? FilterLists = null);
 
 /// <summary>
 /// Duplicate-detection keys: Category by <c>Slug</c>, Product by its parent SKU (or, without one, case-insensitive
@@ -306,6 +307,8 @@ public static partial class CatalogImportMatcher
 
         var priceRows = await PlanPricesAsync(db, package.Prices ?? [], pricing ?? new CatalogPriceContext(), warnings, cancellationToken);
 
+        var filterLists = await FilterListPlanner.PlanAsync(db, package.FilterLists ?? [], warnings, cancellationToken);
+
         // ---------- Supplier mappings: lighter-touch pass-through ----------
         var supplierMappingRows = package.SupplierMappings.Select(row =>
             section.ProductExists(row.ProductImportKey)
@@ -317,7 +320,7 @@ public static partial class CatalogImportMatcher
             .ToList();
 
         return new CatalogImportPlan(
-            categoryRows, collectionRows, section.Products, section.Variants, codeRows, section.Groups, section.Options, supplierMappingRows, warnings, priceRows);
+            categoryRows, collectionRows, section.Products, section.Variants, codeRows, section.Groups, section.Options, supplierMappingRows, warnings, priceRows, filterLists);
     }
 
     public static CatalogImportValidationReport ToReport(
@@ -333,6 +336,7 @@ public static partial class CatalogImportMatcher
         rows.AddRange(plan.Codes.Select(r => ToRowResult(r.Row.RowNumber, "Code", MaskCode(r.Row.Code), r)));
         rows.AddRange(plan.SupplierMappings.Select((r, i) => ToRowResult(i + 1, "SupplierMapping", r.Row.ExternalProductId, r)));
         rows.AddRange((plan.Prices ?? []).Select((r, i) => ToRowResult(r.Row.RowNumber, "Price", r.Row.Sku, r)));
+        rows.AddRange((plan.FilterLists ?? FilterListPlan.Empty).Rows.Select(r => ToRowResult(r.Row.RowNumber, "FilterList", r.Row.Label, r)));
 
         var report = new CatalogImportValidationReport(
             uploadId,
@@ -346,7 +350,8 @@ public static partial class CatalogImportMatcher
             rows,
             rows.Count(r => r.Status == CatalogImportRowStatus.Move),
             rows.Count(r => r.Status == CatalogImportRowStatus.Replace),
-            rows.Count(r => r.Status == CatalogImportRowStatus.Skip));
+            rows.Count(r => r.Status == CatalogImportRowStatus.Skip),
+            RemovedCount: rows.Count(r => r.Status == CatalogImportRowStatus.Removed));
         return report with { Fingerprint = CatalogImportPlanner.Fingerprint(report) };
     }
 

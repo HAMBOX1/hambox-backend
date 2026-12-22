@@ -71,6 +71,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         var sheet = FindSheet(workbook, entityType.ToString())
             ?? (entityType == CatalogImportEntityType.Codes ? FindSheet(workbook, "Stock") : null)
             ?? (entityType == CatalogImportEntityType.Collections ? FindSheet(workbook, ClientSheetsWriter.InternalCategoriesSheet) : null)
+            ?? (entityType == CatalogImportEntityType.FilterLists ? FindSheet(workbook, ClientSheetsWriter.FilterListsSheet) : null)
             ?? workbook.Worksheets.FirstOrDefault();
         // The Pricing sheet has a banner row above its headers, so its header row is found by the SKU column.
         return ToPackage(entityType, ReadSheetRows(sheet, entityType == CatalogImportEntityType.Pricing ? "SKU" : null), [], [], [], []);
@@ -103,6 +104,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
             Collections = ClientSheets.IsCategorySheet(primaryRows) ? ClientSheets.Categories(primaryRows).Collections : [],
         },
         CatalogImportEntityType.Pricing => ParsedCatalogPackage.Empty with { Prices = ClientSheets.Pricing(primaryRows) },
+        CatalogImportEntityType.FilterLists => ParsedCatalogPackage.Empty with { FilterLists = ClientSheets.FilterLists(primaryRows) },
         CatalogImportEntityType.Collections => ParsedCatalogPackage.Empty with { Collections = primaryRows.Select((r, i) => ToCollectionRow(r, i)).ToList() },
         CatalogImportEntityType.Products when ClientSheets.IsProductSheet(primaryRows) => ClientProducts(primaryRows),
         CatalogImportEntityType.Products => ParsedCatalogPackage.Empty with

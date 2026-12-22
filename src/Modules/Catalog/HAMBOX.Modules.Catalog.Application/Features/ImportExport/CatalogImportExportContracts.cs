@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using HAMBOX.Modules.Catalog.Application.Features.Categories.CategoryFilters;
+using HAMBOX.Modules.Catalog.Application.Services;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
@@ -92,7 +93,13 @@ public sealed record ParsedProductRow(
     CatalogImportOperation Operation = CatalogImportOperation.Auto,
     bool IsParent = false,
     IReadOnlyList<string>? ClearFields = null,
-    string? InvalidOperation = null);
+    string? InvalidOperation = null,
+    ParsedLimits? Limits = null)
+{
+    /// <summary>All four limits as <see cref="CatalogImportMatcher"/> worked them out; null when the row changes none.</summary>
+    [JsonIgnore]
+    public EffectiveLimits? NewLimits { get; init; }
+}
 
 /// <summary>
 /// <see cref="ParentKey"/> names the option that reveals a conditional group: <c>GroupKey=Value</c>. <see cref="IsDerived"/> marks a row
@@ -127,7 +134,13 @@ public sealed record ParsedVariantRow(
     IReadOnlyList<KeyValuePair<string, string>>? SelectedOptionPairs = null,
     IReadOnlyList<string>? ClearFields = null,
     string? InvalidOperation = null,
-    ParsedVariantContent? Content = null);
+    ParsedVariantContent? Content = null,
+    ParsedLimits? Limits = null)
+{
+    /// <summary>All four limits of its own the variant gets; null when the row gives it none.</summary>
+    [JsonIgnore]
+    public EffectiveLimits? NewLimits { get; init; }
+}
 
 public sealed record ParsedCodeRow(
     int RowNumber, string VariantSku, string Code, string? SerialNumber, string? Pin,
@@ -162,7 +175,8 @@ public sealed record ParsedCatalogPackage(
     IReadOnlyDictionary<string, byte[]> Images,
     bool CodesEncrypted,
     IReadOnlyList<ParsedCollectionRow> Collections,
-    IReadOnlyList<ParsedPriceRow>? Prices = null)
+    IReadOnlyList<ParsedPriceRow>? Prices = null,
+    IReadOnlyList<ParsedFilterListRow>? FilterLists = null)
 {
     public static ParsedCatalogPackage Empty { get; } = new(
         [], [], [], [], [], [], [],
@@ -223,7 +237,8 @@ public sealed record CatalogImportValidationReport(
     int MoveCount = 0,
     int ReplaceCount = 0,
     int SkipCount = 0,
-    string? Fingerprint = null);
+    string? Fingerprint = null,
+    int RemovedCount = 0);
 
 // ---------- Execute (Step 4) / Summary (Step 5) ----------
 
@@ -235,7 +250,8 @@ public sealed record CatalogPackageSummary(
     IReadOnlyList<string> Errors,
     IReadOnlyList<string>? NewVariantGroups = null,
     int MovedCount = 0,
-    int ReplacedCount = 0);
+    int ReplacedCount = 0,
+    int RemovedCount = 0);
 
 public sealed record CatalogPackageJobDto(
     Guid Id,

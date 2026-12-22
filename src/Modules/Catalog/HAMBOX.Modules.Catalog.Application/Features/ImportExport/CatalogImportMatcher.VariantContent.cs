@@ -26,6 +26,7 @@ public sealed record ParsedVariantContent(
         .. variant.HasOwnCategories ? ["AdditionalCategories"] : Array.Empty<string>(),
         .. variant.HasOwnCollections ? ["InternalCategories"] : Array.Empty<string>(),
         .. variant.ImageUrl is null ? Array.Empty<string>() : ["MainImageRef"],
+        .. variant.HasOwnLimits ? [ParsedLimits.Field] : Array.Empty<string>(),
     ];
 }
 
@@ -36,14 +37,14 @@ public static partial class CatalogImportMatcher
     /// <summary>The variant's own values as they are stored now; null where it follows its product.</summary>
     private sealed record ExistingContent(
         string? NameEn, string? NameAr, string? DescriptionEn, string? DescriptionAr, string? AdditionalDescriptionAr, string? ImageUrl,
-        string? CategorySlug, IReadOnlyList<string>? Categories, IReadOnlyList<string>? Collections)
+        string? CategorySlug, IReadOnlyList<string>? Categories, IReadOnlyList<string>? Collections, EffectiveLimits? Limits = null)
     {
         public static ExistingContent Empty { get; } = new(null, null, null, null, null, null, null, null, null);
     }
 
     /// <summary>What the variant follows where it says nothing, once the file's own parent row is applied.</summary>
     private sealed record InheritedContent(
-        string? DescriptionEn, string? DescriptionAr, string? CategorySlug, IReadOnlyList<string> Categories, IReadOnlyList<string> Collections);
+        string? DescriptionEn, string? DescriptionAr, string? CategorySlug, IReadOnlyList<string> Categories, IReadOnlyList<string> Collections, EffectiveLimits Limits);
 
     private static InheritedContent Inherited(ParsedProductRow? row, ExistingProduct? product, PlanScope scope) => new(
         row?.DescriptionEn ?? product?.DescriptionEn,
@@ -52,7 +53,26 @@ public static partial class CatalogImportMatcher
         row?.AdditionalCategorySlugs is { Count: > 0 } categories ? categories
             : product?.AdditionalCategoryIds.Select(id => scope.CategorySlugById.GetValueOrDefault(id, string.Empty)).ToList() ?? [],
         row?.CollectionNames is { Count: > 0 } collections ? collections
-            : product?.CollectionIds.Select(id => scope.CollectionNameById.GetValueOrDefault(id, string.Empty)).ToList() ?? []);
+            : product?.CollectionIds.Select(id => scope.CollectionNameById.GetValueOrDefault(id, string.Empty)).ToList() ?? [],
+        row?.NewLimits ?? product?.Limits ?? ParsedLimits.Unlimited);
+
+    /// <summary>
+    /// The limits of its own the row gives a variant; null for none. They come as a set: the first one a variant gets of its own
+    /// takes the other three over from its product, or a manual review would be lost without a word.
+    /// </summary>
+    private static EffectiveLimits? LimitChanges(ParsedVariantRow row, EffectiveLimits? own, EffectiveLimits follows, List<CatalogImportChange> changes)
+    {
+        var start = CatalogImportText.Names(row.ClearFields, ParsedLimits.Field) ? null : own;
+        var wanted = row.Limits?.On(start ?? follows);
+        if (wanted is not null && start is null && wanted == follows && !CatalogImportText.Names(row.Content?.OwnFields, ParsedLimits.Field))
+        {
+            wanted = null; // what it follows anyway
+        }
+
+        var after = wanted ?? start;
+        changes.AddRange(ParsedLimits.Changes(own, after));
+        return after == own ? null : after;
+    }
 
     private static void CheckVariantContent(ParsedVariantContent content, PlanScope scope, List<string> errors, List<CatalogImportFieldIssue> issues)
     {

@@ -36,7 +36,10 @@ They require the `20261129120000_ProductParentSkuAndSortOrder` migration.
 - `VariantOptions` without `ReplaceOptions` changes only the groups it names.
 - A Products sheet never changes stock, pricing-sheet fields or supplier mappings of an existing product.
 - `ClearFields` accepts `Description`, `AdditionalDescription`, `AdditionalCategories` and `InternalCategories` on a parent,
-  and `Description`, `AdditionalDescription` and `VariantOptions` on a variant. Any other name is an error.
+  and `Description`, `AdditionalDescription` and `VariantOptions` on a variant. `PurchaseLimits` works on both. Any other name is an error.
+- `MaxPerOrder`, `MaxPerDay`, `ManualReview` and `EliteExempt` are the purchase limits. A blank cell keeps, `(none)` means no maximum.
+  The first own limit of a variant that follows its product takes the other three from the product. `PurchaseLimits` in `ClearFields`
+  makes a variant follow its product again, and leaves a product without limits.
 
 ## Sheets of their own: Categories, Internal Categories, Pricing
 
@@ -57,7 +60,25 @@ and the export have the same columns, and importing an untouched export changes 
     `ClearFields` leaves that side open. A new `Sale Price` on a sale that has ended needs a new `Sale End`.
   - `ClearFields`: `Sale Price` (ends the sale), `Sale Start`, `Sale End`, `Elite Price`, `Compare-at Price`, `Cost Price`. `Normal Price` cannot be cleared.
   - The cost column needs `Catalog.Inventory.ViewCosts`: without it the export leaves it empty and the import refuses it.
+- **Filter Lists** (Filters page). One row per filter of a category's list; `(default)` is the store's default list.
+  - `Operation`: blank adds the filter or changes what the row fills in, `Remove`, `Exclude` (stays, hidden), `Replace` (the file's
+    rows are the whole list), `Inherit` (drop the own list). The first change to a category that inherits starts from the list it follows.
+  - `ShowWhenFilter` + `ShowWhenValues` show a filter only when another one has one of these values.
+  - Unknown categories, filters and values are errors. The file runs whole or not at all, and needs `Catalog.Categories.Edit` as well.
 - An export from the products page covers the ticked products, else everything the filters match on every page, else the catalog.
+
+## Filter values and the filter library (Filters page → Import / export)
+
+- **Products and variants.** `RecordType` says whose values a row holds; without it the row is a product. One column per filter key,
+  values separated by `|`, matched by key or label (EN or AR). A column that is not in the sheet is left alone.
+  - Variant rows: a blank cell changes nothing in any mode, `(none)` leaves the variant without a value, `(inherit)` makes it follow its product.
+  - Merge adds to what the record has now, inherited values included, so adding a value the product already has changes nothing. Use
+    Replace to give a variant only some of its product's values.
+  - Undo is in the page's import history; it skips what was edited since.
+- **Library.** Creates filters and values or changes the filled-in fields. Blank keeps, `(none)` empties an Arabic name or
+  `OnlyInCategories`, nothing is deleted. Undo is in Change History.
+- Both check first and apply only what was checked: if the data changed in between, the file has to be checked again.
+- The counts beside a filter cover the category and those below it, products of any status, themselves or through a variant; the published ones are shown apart.
 
 ## References and new records
 
@@ -96,9 +117,9 @@ the same option combination for one product) are rejected as `Invalid` before ex
 
 ## Preview status and counts
 
-The validation step is read-only. It reports each row as `New`, `Updated`, `Duplicate`, `Invalid`, `Move`, `Replace`
-or `Skip`, and the summary carries `NewCount`, `UpdatedCount`, `DuplicateCount`, `InvalidCount`, `MoveCount`,
-`ReplaceCount` and `SkipCount`. Rows that would change data include before/after `Changes` entries (for example
+The validation step is read-only. It reports each row as `New`, `Updated`, `Duplicate`, `Invalid`, `Move`, `Replace`,
+`Skip` or `Removed` (filter lists), and the summary carries `NewCount`, `UpdatedCount`, `DuplicateCount`, `InvalidCount`, `MoveCount`,
+`ReplaceCount`, `SkipCount` and `RemovedCount`. Rows that would change data include before/after `Changes` entries (for example
 `ParentSku: PARENT-A → PARENT-B`, `Options`, `SortOrder`), so an operator can confirm the exact effect before
 executing. A no-op is `Duplicate`; it is not an error and is not rewritten.
 

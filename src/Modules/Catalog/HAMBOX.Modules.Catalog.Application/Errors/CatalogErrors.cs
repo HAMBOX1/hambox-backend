@@ -78,6 +78,10 @@ public static class CatalogErrors
         "Catalog.ExportCostsNotPermitted",
         "Exporting supplier buying prices requires the permission to view costs.");
 
+    public static readonly Error FilterListsNotPermitted = new(
+        "Catalog.FilterListsNotPermitted",
+        "Importing filter lists requires the permission to edit categories.");
+
     public static readonly Error TooManyVariantCombinations = new(
         "Inventory.TooManyVariantCombinations",
         "These option groups would create more than 5,000 variants. Remove some options or groups, then generate again.");

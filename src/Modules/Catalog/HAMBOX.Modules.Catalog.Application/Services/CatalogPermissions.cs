@@ -8,6 +8,7 @@ public static class CatalogPermissions
 {
     public const string ProductsView = "Catalog.Products.View";
     public const string ProductsEdit = "Catalog.Products.Edit";
+    public const string CategoriesEdit = "Catalog.Categories.Edit";
     public const string InventoryEdit = "Catalog.Inventory.Edit";
     public const string ViewCosts = "Catalog.Inventory.ViewCosts";
     public const string RevealCodes = "Catalog.Inventory.RevealCodes";

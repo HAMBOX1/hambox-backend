@@ -33,6 +33,12 @@ internal sealed class ExecuteCatalogImportCommandHandler(
             return Result.Failure<Guid>(CatalogErrors.PackageAlreadyExecuted);
         }
 
+        // The filter lists page needs this permission; its sheet is no way around it.
+        if (job.EntityType == CatalogImportEntityType.FilterLists && !permissions.Has(CatalogPermissions.CategoriesEdit))
+        {
+            return Result.Failure<Guid>(CatalogErrors.FilterListsNotPermitted);
+        }
+
         var protectedPassword = string.IsNullOrEmpty(request.PackagePassword)
             ? request.PackagePassword
             : secretProtector.Protect(request.PackagePassword);

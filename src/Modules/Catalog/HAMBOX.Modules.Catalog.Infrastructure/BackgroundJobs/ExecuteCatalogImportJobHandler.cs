@@ -103,7 +103,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
             async Task RunAsync(CancellationToken ct)
             {
                 await ApplyPlanAsync(job, plan, payload.SkuStrategy, options, summary, context, ct);
-                if (summary.Failed > 0 && !payload.AllowPartial)
+                // Half a filter list would show customers something nobody asked for, so that sheet is always all or nothing.
+                if (summary.Failed > 0 && (!payload.AllowPartial || job.EntityType == CatalogImportEntityType.FilterLists))
                 {
                     throw new CatalogImportBlockedException(
                         $"{summary.Failed} row{(summary.Failed == 1 ? " has" : "s have")} errors, so nothing was imported. Fix them, or approve importing only the valid rows. "
@@ -115,7 +116,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 // Saved in the same transaction: the job is marked done exactly when its changes are.
                 job.MarkCompleted(null, null, JsonSerializer.Serialize(new CatalogPackageSummary(
                     summary.Created, summary.Updated, summary.Skipped, summary.Failed, summary.Errors, summary.NewVariantGroups,
-                    summary.Moved, summary.Replaced)));
+                    summary.Moved, summary.Replaced, summary.Removed)));
                 await catalogDb.SaveChangesAsync(ct);
             }
 
@@ -455,6 +456,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 product.SetParentProduct(row.IsParent);
                 product.SetAdditionalCategories(additional.Where(id => id != categoryId));
                 product.SetCollections(collections);
+                ApplyLimits(product, row);
                 ApplyRequestedStatus(product, row.Status);
                 catalogDb.Products.Add(product);
                 MapProduct(row, product.Id);
@@ -544,6 +546,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
         // ---------- Prices (the Pricing sheet) ----------
         await ApplyPricesAsync(plan.Prices ?? [], summary, cancellationToken);
+
+        await ApplyFilterListsAsync(plan.FilterLists ?? FilterListPlan.Empty, summary, job.CreatedBy, cancellationToken);
 
         // ---------- Supplier mappings (best-effort: missing supplier = non-fatal warning) ----------
         if (options.IncludeSuppliers)
@@ -640,6 +644,21 @@ internal sealed class ExecuteCatalogImportJobHandler(
             categoryId, f.GroupKey, f.DisplayNameEn, f.DisplayNameAr, order, f.IsVisible, f.DependsOnGroupKey, f.DependsOnValues)));
     }
 
+    private async Task ApplyFilterListsAsync(FilterListPlan plan, ImportRunSummary summary, string? userId, CancellationToken cancellationToken)
+    {
+        FailInvalid(plan.Rows, r => $"Row {r.RowNumber} ({r.Label})", summary);
+        summary.Created += plan.Rows.Count(r => r.Status == CatalogImportRowStatus.New);
+        summary.Updated += plan.Rows.Count(r => r.Status == CatalogImportRowStatus.Updated);
+        summary.Removed += plan.Rows.Count(r => r.Status == CatalogImportRowStatus.Removed);
+        summary.Skipped += plan.Rows.Count(r => r.Status == CatalogImportRowStatus.Duplicate);
+        foreach (var change in plan.Lists)
+        {
+            await SaveFilterListAsync(change.CategoryId, change.List ?? [], userId, cancellationToken);
+        }
+
+        await catalogDb.SaveChangesAsync(cancellationToken);
+    }
+
     private static void FailInvalid<TRow>(IEnumerable<CatalogImportPlanRow<TRow>> rows, Func<TRow, string> label, ImportRunSummary summary)
     {
         foreach (var row in rows.Where(r => r.Status == CatalogImportRowStatus.Invalid))
@@ -699,7 +718,16 @@ internal sealed class ExecuteCatalogImportJobHandler(
             product.SetSortOrder(sortOrder);
         }
 
+        ApplyLimits(product, row);
         ApplyRequestedStatus(product, row.Status);
+    }
+
+    private static void ApplyLimits(Product product, ParsedProductRow row)
+    {
+        if (row.NewLimits is { } limits)
+        {
+            product.SetPurchaseControls(limits.PerOrder, limits.PerUserPerDay, limits.RequiresManualReview, limits.ExemptMembers);
+        }
     }
 
     private void ApplyOptionGroups(CatalogImportPlan plan, Func<string, Guid?> productId, ImportOptionBook book, ImportRunSummary summary)
@@ -999,6 +1027,16 @@ internal sealed class ExecuteCatalogImportJobHandler(
             variant.SetImage(null);
         }
 
+        if (Clears(ParsedLimits.Field))
+        {
+            variant.InheritLimits();
+        }
+
+        if (row.NewLimits is { } limits)
+        {
+            variant.SetLimits(limits.PerOrder, limits.PerUserPerDay, limits.RequiresManualReview, limits.ExemptMembers);
+        }
+
         if (row.Content is not { } content)
         {
             return;
@@ -1150,6 +1188,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
         public int Skipped { get; set; }
         public int Moved { get; set; }
         public int Replaced { get; set; }
+        public int Removed { get; set; }
         public int Failed { get; set; }
         public List<string> Errors { get; } = [];
         public List<string> NewVariantGroups { get; } = [];

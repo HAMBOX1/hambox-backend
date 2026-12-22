@@ -3,6 +3,7 @@ using HAMBOX.Modules.Catalog.Application.Features.Instructions.SaveProductInstru
 using HAMBOX.Modules.Catalog.Application.Features.Inventory;
 using HAMBOX.Modules.Catalog.Application.Features.Products;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
+using HAMBOX.Modules.Catalog.Application.Features.ImportExport.ExecuteCatalogImport;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport.ExportCatalog;
 using HAMBOX.Modules.Catalog.Application.Features.Products.AdjustProductPrice;
 using HAMBOX.Modules.Catalog.Application.Features.Products.BulkProducts;
@@ -477,6 +478,22 @@ public sealed class ProductModuleHardeningTests
     {
         Assert.Equal(PermissionConstants.Catalog.Products.View, CatalogPermissions.ProductsView);
         Assert.Equal(PermissionConstants.Catalog.Inventory.ViewCosts, CatalogPermissions.ViewCosts);
+        Assert.Equal(PermissionConstants.Catalog.Categories.Edit, CatalogPermissions.CategoriesEdit);
+    }
+
+    [Fact]
+    public async Task ImportingFilterLists_NeedsThePermissionToEditThem()
+    {
+        var (db, _, _, _) = await SeedAsync();
+        var job = HAMBOX.Modules.Catalog.Domain.Packaging.CatalogPackageJob.CreateUpload(CatalogPackageFormat.Xlsx, CatalogImportEntityType.FilterLists, "k", "f.xlsx", 1);
+        db.CatalogPackageJobs.Add(job);
+        await db.SaveChangesAsync();
+        var command = new ExecuteCatalogImportCommand(job.Id, CatalogDuplicateStrategy.Update, new CatalogPackageOptions(), null);
+
+        var result = await new ExecuteCatalogImportCommandHandler(db, null!, null!, StaffPermissions()).Handle(command, CancellationToken.None);
+
+        Assert.Equal("Catalog.FilterListsNotPermitted", result.Error.Code);
+        Assert.Null(job.BackgroundJobId);
     }
 
     [Theory]

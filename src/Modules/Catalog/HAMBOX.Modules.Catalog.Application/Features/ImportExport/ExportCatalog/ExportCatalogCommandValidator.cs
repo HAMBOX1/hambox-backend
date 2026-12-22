@@ -17,7 +17,7 @@ public sealed class ExportCatalogCommandValidator : AbstractValidator<ExportCata
             .WithMessage("Package password must be at least 6 characters.");
 
         RuleFor(x => x.Scope)
-            .Must((command, scope) => command.EntityType is CatalogImportEntityType.Categories or CatalogImportEntityType.Collections
+            .Must((command, scope) => command.EntityType is CatalogImportEntityType.Categories or CatalogImportEntityType.Collections or CatalogImportEntityType.FilterLists
                 || scope.ExportEntireCatalog
                 || (scope.ProductIds is { Count: > 0 })
                 || scope.SelectAllMatching)
