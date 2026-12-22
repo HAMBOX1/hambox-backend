@@ -246,7 +246,8 @@ internal sealed class CatalogStructureEditor(
             throw Invalid("Choose the product to move to.");
         }
 
-        if (request.Target == StructureTarget.Existing && request.ProductIds?.Contains(request.TargetProductId!.Value) == true)
+        // Among others it may be the one that takes them in.
+        if (request.Target == StructureTarget.Existing && request.Items.Count == 0 && request.ProductIds!.All(id => id == request.TargetProductId))
         {
             throw Invalid("A product can't be moved into itself.");
         }
@@ -508,7 +509,7 @@ internal sealed class CatalogStructureEditor(
             if (moving.From.Id == target.Id)
             {
                 moving.To = target;
-                if (moving.Item.Options is null)
+                if (moving.Item.Options is null && request.ProductIds?.Contains(target.Id) != true)
                 {
                     moving.Block("AlreadyThere", $"{moving.Variant.Sku} already belongs to this product.", moving.Variant.Sku);
                 }

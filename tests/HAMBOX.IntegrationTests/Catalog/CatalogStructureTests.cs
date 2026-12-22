@@ -244,6 +244,27 @@ public sealed class CatalogStructureTests(CatalogImportHarness harness) : IClass
     }
 
     [Fact]
+    public async Task Consolidate_UnderOneOfTheChosenProducts_LetsItsOwnVariantTakePartInTheNewOptions()
+    {
+        var seed = await SeedAsync();
+        var other = (await RunAsync(new(StructureTarget.Separate, [new(seed.In1)]))).ProductIds[0];
+
+        // Being there already is no problem for a product that was chosen as a whole; two variants without a difference are.
+        StructureRequest group = new(StructureTarget.Existing, [], [seed.Solo, other], seed.Solo);
+        var codes = await BlockedAsync(group);
+        Assert.DoesNotContain("AlreadyThere", codes);
+        Assert.Contains("SameOptions", codes);
+
+        await RunAsync(group with { Items = [Item(seed.SoloVariant, ("Edition", "Basic")), Item(seed.In1, ("Edition", "Gold"))] });
+        Assert.Equal(seed.Solo, (await VariantAsync(seed.In1)).ProductId);
+        Assert.Equal(["edition=Basic"], await LabelsAsync(seed.SoloVariant));
+        Assert.Equal(["edition=Gold"], await LabelsAsync(seed.In1));
+
+        // Nothing but the target itself: there is nothing to bring together.
+        Assert.Equal("Invalid", (await Assert.ThrowsAsync<StructureBlockedException>(() => PreviewAsync(new(StructureTarget.Existing, [], [seed.Solo], seed.Solo)))).Code);
+    }
+
+    [Fact]
     public async Task UnsafeMoves_AreBlocked_AndChangeNothing()
     {
         var seed = await SeedAsync();
