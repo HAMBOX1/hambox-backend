@@ -689,7 +689,7 @@ internal sealed class CatalogBulkEditor(
                 target.Note("VariantsFollow", $"{following.Count} variants follow this price: {string.Join(", ", following.Take(3).Select(v => v.Sku))}",
                     following.Count.ToString(), string.Join(", ", following.Take(3).Select(v => v.Sku)));
             }
-            else
+            else if (request.Scope == BulkEditScope.Products)
             {
                 target.Note("NoVariantFollows", "Every variant has its own price, so what customers pay doesn't change.");
             }

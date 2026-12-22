@@ -138,6 +138,17 @@ public sealed class CatalogBulkEditTests(CatalogImportHarness harness, ITestOutp
     }
 
     [Fact]
+    public async Task AProductPriceNobodyFollows_IsPointedOut_UnlessTheVariantsChangeToo()
+    {
+        var seed = await SeedAsync();
+        await Completed(harness.RunBulkEditAsync(Edit(seed, BulkEditScope.Variants, new BulkEditChange("price", BulkEditAction.Set, 9m))));
+        async Task<bool> Noted(BulkEditScope scope) =>
+            (await harness.PreviewBulkEditAsync(Edit(seed, scope, new BulkEditChange("price", BulkEditAction.Set, 12m)))).Rows.Single(r => r.Id == seed.ProductId).Notes.Any(n => n.Code == "NoVariantFollows");
+        Assert.True(await Noted(BulkEditScope.Products));
+        Assert.False(await Noted(BulkEditScope.Both));
+    }
+
+    [Fact]
     public async Task OneChosenVariant_LeavesItsSiblingAlone()
     {
         var seed = await SeedAsync();
