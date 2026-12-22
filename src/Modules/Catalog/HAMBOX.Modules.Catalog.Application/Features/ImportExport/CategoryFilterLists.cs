@@ -23,18 +23,21 @@ public sealed class CategoryFilterLists(IEnumerable<CategoryFacetSetting> settin
     public IReadOnlyList<CategoryFilterInput>? Own(Guid categoryId) => _own.GetValueOrDefault(categoryId);
 
     /// <summary>The list that applies under this parent: its own, else the nearest ancestor's, else the store default.</summary>
-    public IReadOnlyList<CategoryFilterInput> EffectiveFor(Guid? categoryId)
+    public IReadOnlyList<CategoryFilterInput> EffectiveFor(Guid? categoryId) => SourceFor(categoryId) is { } source ? _own[source] : [];
+
+    /// <summary>Whose list applies to a category: its own id, an ancestor's, the store default's, or nobody's.</summary>
+    public Guid? SourceFor(Guid? categoryId)
     {
         var seen = new HashSet<Guid>();
         for (var current = categoryId; current is { } id && seen.Add(id); current = parentOf(id))
         {
-            if (Own(id) is { } own)
+            if (_own.ContainsKey(id))
             {
-                return own;
+                return id;
             }
         }
 
-        return Default;
+        return _own.ContainsKey(CategoryFacetSetting.DefaultCategoryId) ? CategoryFacetSetting.DefaultCategoryId : null;
     }
 
     public (IReadOnlyList<string> Added, IReadOnlyList<string> Dropped) Difference(Guid categoryId, Guid? parentId)

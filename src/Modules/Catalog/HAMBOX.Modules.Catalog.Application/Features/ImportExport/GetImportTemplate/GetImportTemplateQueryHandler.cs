@@ -17,7 +17,7 @@ internal sealed class GetImportTemplateQueryHandler(IImportTemplateGenerator gen
             return Result.Failure<ImportTemplateFileDto>(CatalogErrors.UnsupportedPackageFormat);
         }
 
-        var lookupsResult = await sender.Send(new GetCatalogImportLookupsQuery(), cancellationToken);
+        var lookupsResult = await sender.Send(new GetCatalogImportLookupsQuery(request.EntityType == CatalogImportEntityType.FilterLists), cancellationToken);
         if (lookupsResult.IsFailure)
         {
             return Result.Failure<ImportTemplateFileDto>(lookupsResult.Error);

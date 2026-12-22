@@ -31,6 +31,7 @@ internal static partial class ClientSheets
             CatalogImportEntityType.Categories when IsCategorySheet(rows) => [.. ClientSheetsWriter.CategoryHeaders, "ClearFields", "ParentSlug"],
             CatalogImportEntityType.Products when IsProductSheet(rows) => [.. ClientSheetsWriter.ProductHeaders, "CategorySlug"],
             CatalogImportEntityType.Collections when rows.Count > 0 && rows[0].ContainsKey("Key") => [.. ClientSheetsWriter.InternalCategoryHeaders, "ParentName"],
+            CatalogImportEntityType.FilterLists => ClientSheetsWriter.FilterListHeaders,
             CatalogImportEntityType.Pricing => [.. ClientSheetsWriter.PricingHeaders, "CostPrice", "NormalPrice", "SalePrice", "ElitePrice", "ComparePrice"],
             CatalogImportEntityType.Codes when IsStockSheet(rows) => ClientSheetsWriter.StockHeaders,
             _ => null,
@@ -188,7 +189,8 @@ internal static partial class ClientSheets
                 ParseOperation(Get(r, "Operation")),
                 true,
                 List(Get(r, "ClearFields")),
-                CatalogImportParser.UnknownOperation(Get(r, "Operation"))));
+                CatalogImportParser.UnknownOperation(Get(r, "Operation")),
+                Limits(r)));
             for (var g = 0; g < groupNames.Count; g++)
             {
                 // One group name may stand for several conditional groups, one under each option that reveals it.
@@ -247,11 +249,15 @@ internal static partial class ClientSheets
                     OwnList(Get(r, "AdditionalCategories")),
                     OwnList(Get(r, "InternalCategories")),
                     CatalogImportParser.NullIfEmpty(Get(r, "MainImageRef")),
-                    List(Get(r, "OwnFields")))));
+                    List(Get(r, "OwnFields"))),
+                Limits(r)));
         }
 
         return (products, groups, options, variants);
     }
+
+    private static ParsedLimits? Limits(Dictionary<string, string> r) =>
+        ParsedLimits.Read(Get(r, "MaxPerOrder"), Get(r, "MaxPerDay"), Get(r, "ManualReview"), Get(r, "EliteExempt"));
 
     /// <summary>A variant's own list: blank leaves it as it is, and "(none)" empties it.</summary>
     private static List<string>? OwnList(string value) =>
@@ -318,6 +324,44 @@ internal static partial class ClientSheets
             ? groupNames.Zip(values, (g, v) => (g, v)).ToList()
             : [];
     }
+
+    // ---------- Filter Lists ----------
+
+    public static List<ParsedFilterListRow> FilterLists(List<Dictionary<string, string>> rows) => rows.Select((r, i) =>
+    {
+        var errors = new List<string>();
+        var operationText = Get(r, "Operation");
+        var operation = FilterListOperation.Set;
+        if (operationText.Length > 0 && (int.TryParse(operationText, out _) || !Enum.TryParse(operationText, ignoreCase: true, out operation)))
+        {
+            errors.Add($"Operation '{operationText}' is not known. Leave it blank, or use Remove, Exclude, Replace or Inherit.");
+        }
+
+        var visible = Get(r, "Visible");
+        var isVisible = CatalogImportText.YesNo(visible);
+        if (visible.Length > 0 && isVisible is null)
+        {
+            errors.Add($"Visible must be yes or no, not '{visible}'.");
+        }
+
+        var sortOrder = OptionalInt(Get(r, "SortOrder"));
+        if (CatalogImportParser.SortOrderProblem(Get(r, "SortOrder")) is { } problem)
+        {
+            errors.Add(problem);
+        }
+        else if (sortOrder < 1)
+        {
+            errors.Add("SortOrder starts at 1.");
+        }
+
+        // Option values may hold commas and semicolons, so only | separates them.
+        var values = Get(r, "ShowWhenValues").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return new ParsedFilterListRow(
+            CatalogImportParser.RowNumber(r, i), Get(r, "CategorySlug"), CatalogImportParser.NullIfEmpty(Get(r, "FilterKey")), operation, sortOrder, isVisible,
+            CatalogImportParser.NullIfEmpty(Get(r, "NameEN")), CatalogImportParser.NullIfEmpty(Get(r, "NameAR")),
+            CatalogImportParser.NullIfEmpty(Get(r, "ShowWhenFilter")), values.Length == 0 ? null : values,
+            List(Get(r, "ClearFields")), errors);
+    }).ToList();
 
     // ---------- Pricing ----------
 

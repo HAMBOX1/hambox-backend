@@ -51,6 +51,15 @@ internal sealed class ExportCatalogJobHandler(
                 return;
             }
 
+            if (payload.EntityType == CatalogImportEntityType.FilterLists)
+            {
+                var filters = await CatalogFilter.LoadAsync(catalogDb, cancellationToken);
+                var rows = await FilterListRowsAsync(payload.RecordIds?.ToHashSet(), filters, cancellationToken);
+                await SaveFileAsync(
+                    job, context, ClientSheetsWriter.FilterLists(rows, filters), $"filter-lists-{DateTime.UtcNow:yyyyMMddHHmmss}.xlsx", XlsxContentType, rows.Count, cancellationToken);
+                return;
+            }
+
             if (payload.EntityType == CatalogImportEntityType.Pricing)
             {
                 var prices = await BuildPackageAsync(payload with
@@ -150,6 +159,36 @@ internal sealed class ExportCatalogJobHandler(
         var categories = await catalogDb.Categories.AsNoTracking().ToListAsync(ct);
         var rows = InTreeOrder(categories, c => c.Id, c => c.ParentId, c => (c.SortOrder, c.NameEn)).Where(c => wanted?.Contains(c.Id) ?? true).ToList();
         return (rows.Count, ParsedCatalogPackage.Empty with { Categories = await CategoryRowsAsync(categories, rows, ct) });
+    }
+
+    /// <summary>The store default first, then the categories in tree order: a row per filter, or one row saying whose list the category follows.</summary>
+    private async Task<List<string[]>> FilterListRowsAsync(HashSet<Guid>? wanted, IReadOnlyList<CatalogFilter> filters, CancellationToken ct)
+    {
+        var categories = await catalogDb.Categories.AsNoTracking().ToListAsync(ct);
+        var byId = categories.ToDictionary(c => c.Id);
+        var lists = new CategoryFilterLists(await catalogDb.CategoryFacetSettings.AsNoTracking().ToListAsync(ct), id => byId.GetValueOrDefault(id)?.ParentId);
+        var names = filters.ToDictionary(f => f.Key, f => f.Name, StringComparer.OrdinalIgnoreCase);
+        string Slug(Guid id) => id == CategoryFacetSetting.DefaultCategoryId ? ParsedFilterListRow.DefaultSlug : byId[id].Slug;
+
+        var rows = new List<string[]>();
+        var ordered = InTreeOrder(categories, c => c.Id, c => c.ParentId, c => (c.SortOrder, c.NameEn)).Select(c => (c.Id, Name: c.NameEn));
+        foreach (var (id, name) in ordered.Prepend((CategoryFacetSetting.DefaultCategoryId, "Default list")).Where(c => wanted?.Contains(c.Item1) ?? true))
+        {
+            if (lists.Own(id) is not { } own)
+            {
+                var state = lists.SourceFor(id) is { } source ? $"Inherited from {Slug(source)}" : "Not set: every filter is shown";
+                rows.Add([Slug(id), name, state, "", "", "", "", "", "", "", "", "", ""]);
+                continue;
+            }
+
+            rows.AddRange(own.Select((f, i) => new[]
+            {
+                Slug(id), name, "Own", f.GroupKey, names.GetValueOrDefault(f.GroupKey, "(no longer exists)"), (i + 1).ToString(), f.IsVisible ? "yes" : "no",
+                f.DisplayNameEn ?? "", f.DisplayNameAr ?? "", f.DependsOnGroupKey ?? "", string.Join("|", f.DependsOnValues ?? []), "", "",
+            }));
+        }
+
+        return rows;
     }
 
     /// <summary>Each record followed by the ones under it, siblings by position: the order the admin page shows them in.</summary>
@@ -307,8 +346,11 @@ internal sealed class ExportCatalogJobHandler(
                 productIdToParentKey[product.Id],
                 product.SortOrder,
                 CatalogImportOperation.Auto,
-                product.IsParentProduct));
+                product.IsParentProduct,
+                Limits: Limits(product.MaxQuantityPerOrder, product.MaxQuantityPerUserPerDay, product.RequiresManualReview, product.ExemptMembersFromPurchaseLimits)));
         }
+
+        static ParsedLimits Limits(int? perOrder, int? perDay, bool review, bool exempt) => new(perOrder ?? 0, perDay ?? 0, review, exempt);
 
         // What a variant says itself; a list whose names were left out of this export stays blank, never "none".
         IReadOnlyList<string>? Names(bool own, IEnumerable<Guid> ids, IReadOnlyDictionary<Guid, string> names)
@@ -378,7 +420,8 @@ internal sealed class ExportCatalogJobHandler(
                     vIndex, variant.Sku, productIdToParentKey.GetValueOrDefault(variant.ProductId, string.Empty),
                     variant.PriceOverride, variant.ComparePrice, variant.Status.ToString(), variant.LowStockThreshold,
                     variant.MembershipPlanId, selectedValues, variant.DescriptionHtml,
-                    CatalogImportOperation.Auto, false, variant.SortOrder, selectedPairs, null, null, Content(variant)));
+                    CatalogImportOperation.Auto, false, variant.SortOrder, selectedPairs, null, null, Content(variant),
+                    variant.HasOwnLimits ? Limits(variant.MaxQuantityPerOrder, variant.MaxQuantityPerUserPerDay, variant.RequiresManualReview, variant.ExemptMembersFromPurchaseLimits) : null));
                 var priced = productById[variant.ProductId];
                 var picked = selectedPairs.Select(p => p.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 priceRows.Add(new ParsedPriceRow(

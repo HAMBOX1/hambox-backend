@@ -35,13 +35,13 @@ internal sealed class ExportCatalogCommandHandler(
 
         // One kind of record on its own is always the Excel sheet its import reads. Categories are not picked through products.
         var isSheet = request.EntityType != CatalogImportEntityType.FullPackage;
-        if (isSheet && request.EntityType is not (CatalogImportEntityType.Categories or CatalogImportEntityType.Collections or CatalogImportEntityType.Pricing))
+        if (isSheet && request.EntityType is not (CatalogImportEntityType.Categories or CatalogImportEntityType.Collections or CatalogImportEntityType.Pricing or CatalogImportEntityType.FilterLists))
         {
             return Result.Failure<Guid>(CatalogErrors.ExportSheetNotSupported);
         }
 
         IReadOnlyList<Guid> productIds;
-        if (request.EntityType is CatalogImportEntityType.Categories or CatalogImportEntityType.Collections)
+        if (request.EntityType is CatalogImportEntityType.Categories or CatalogImportEntityType.Collections or CatalogImportEntityType.FilterLists)
         {
             productIds = [];
         }
@@ -68,7 +68,7 @@ internal sealed class ExportCatalogCommandHandler(
             productIds = resolved.Value;
         }
 
-        if (productIds.Count == 0 && request.EntityType is not (CatalogImportEntityType.Categories or CatalogImportEntityType.Collections))
+        if (productIds.Count == 0 && request.EntityType is not (CatalogImportEntityType.Categories or CatalogImportEntityType.Collections or CatalogImportEntityType.FilterLists))
         {
             return Result.Failure<Guid>(CatalogErrors.ExportScopeEmpty);
         }

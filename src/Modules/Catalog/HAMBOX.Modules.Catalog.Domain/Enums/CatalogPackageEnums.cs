@@ -42,6 +42,7 @@ public enum CatalogImportEntityType
     Codes = 4,
     Collections = 5,
     Pricing = 6,
+    FilterLists = 7,
 }
 
 public enum CatalogDuplicateStrategy
@@ -61,6 +62,9 @@ public enum CatalogImportRowStatus
     Move = 4,
     Replace = 5,
     Skip = 6,
+
+    /// <summary>Taken off a filter list; the filter itself is never deleted.</summary>
+    Removed = 7,
 }
 
 /// <summary>What an import may do as a whole: create and update, only create, or only update what already exists.</summary>

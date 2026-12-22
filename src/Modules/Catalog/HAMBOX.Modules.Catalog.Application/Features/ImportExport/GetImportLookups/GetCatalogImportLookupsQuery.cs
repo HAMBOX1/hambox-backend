@@ -23,6 +23,8 @@ public sealed record CatalogImportLookups(
     IReadOnlyList<string> VariantStatuses,
     IReadOnlyList<string> Currencies,
     IReadOnlyList<string> SkuStrategies,
-    IReadOnlyList<string> DuplicateStrategies);
+    IReadOnlyList<string> DuplicateStrategies,
+    IReadOnlyList<CatalogFilter>? Filters = null);
 
-public sealed record GetCatalogImportLookupsQuery : IRequest<Result<CatalogImportLookups>>;
+/// <param name="IncludeFilters">Also list every filter with its values, for the Filter Lists template.</param>
+public sealed record GetCatalogImportLookupsQuery(bool IncludeFilters = false) : IRequest<Result<CatalogImportLookups>>;

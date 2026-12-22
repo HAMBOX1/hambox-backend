@@ -49,7 +49,8 @@ internal sealed class GetCatalogImportLookupsQueryHandler(ICatalogDbContext dbCo
             Enum.GetNames<ProductVariantStatus>(),
             Currencies,
             Enum.GetNames<CatalogSkuStrategy>(),
-            Enum.GetNames<CatalogDuplicateStrategy>());
+            Enum.GetNames<CatalogDuplicateStrategy>(),
+            request.IncludeFilters ? await CatalogFilter.LoadAsync(dbContext, cancellationToken) : null);
 
         return Result.Success(lookups);
     }

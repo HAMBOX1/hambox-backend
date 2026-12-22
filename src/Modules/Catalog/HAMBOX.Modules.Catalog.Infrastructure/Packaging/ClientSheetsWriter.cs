@@ -19,8 +19,15 @@ internal static class ClientSheetsWriter
 
     public static readonly string[] InternalCategoryHeaders = ["Key", "Name", "Description", "Color", "Icon", "Parent", "SortOrder", "ClearFields"];
 
+    public const string FilterListsSheet = "Filter Lists";
+
+    public static readonly string[] FilterListHeaders =
+        ["CategorySlug", "CategoryName", "ListState", "FilterKey", "FilterName", "SortOrder", "Visible", "NameEN", "NameAR", "ShowWhenFilter", "ShowWhenValues", "Operation", "ClearFields"];
+
+    private static readonly string[] FilterReferenceHeaders = ["FilterKey", "Name", "ComesFrom", "Active", "Values"];
+
     public static readonly string[] ProductHeaders =
-        ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "NameAR", "DescriptionAR", "AdditionalDescriptionAR", "VariantOptions", "Operation", "GroupRules", "SortOrder", "ClearFields", "ReplaceOptions", "OwnFields"];
+        ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "NameAR", "DescriptionAR", "AdditionalDescriptionAR", "VariantOptions", "Operation", "GroupRules", "SortOrder", "ClearFields", "ReplaceOptions", "OwnFields", "MaxPerOrder", "MaxPerDay", "ManualReview", "EliteExempt"];
 
     public static readonly string[] OptionGroupHeaders =
         ["ProductImportKey", "GroupKey", "DisplayName", "DisplayNameAr", "ParentGroupKey", "SortOrder", "IsRequired"];
@@ -47,7 +54,7 @@ internal static class ClientSheetsWriter
 
     public static bool Handles(CatalogImportEntityType entityType) =>
         entityType is CatalogImportEntityType.Categories or CatalogImportEntityType.Products
-            or CatalogImportEntityType.Collections or CatalogImportEntityType.Pricing or CatalogImportEntityType.Codes;
+            or CatalogImportEntityType.Collections or CatalogImportEntityType.Pricing or CatalogImportEntityType.Codes or CatalogImportEntityType.FilterLists;
 
     public static byte[] Template(CatalogImportEntityType entityType, CatalogImportLookups lookups)
     {
@@ -57,6 +64,8 @@ internal static class ClientSheetsWriter
             case CatalogImportEntityType.Categories:
             case CatalogImportEntityType.Collections:
                 return Sheet(entityType, ParsedCatalogPackage.Empty);
+            case CatalogImportEntityType.FilterLists:
+                return FilterLists([], lookups.Filters ?? []);
             case CatalogImportEntityType.Products:
                 var products = Header(workbook.Worksheets.Add("Products"), ProductHeaders);
                 Dropdown(products, 4, lookups.ProductStatuses);
@@ -78,6 +87,34 @@ internal static class ClientSheetsWriter
     }
 
     // ---------- export ----------
+
+    /// <summary>The filter lists, then every filter a list can carry, for looking keys and values up.</summary>
+    public static byte[] FilterLists(IReadOnlyList<string[]> rows, IReadOnlyList<CatalogFilter> filters)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = Header(workbook.Worksheets.Add(FilterListsSheet), FilterListHeaders);
+        sheet.Range(2, 1, Math.Max(rows.Count + 1, DropdownLastRow), FilterListHeaders.Length).Style.NumberFormat.Format = "@"; // or Excel turns a typed 1-5 into a date
+        for (var i = 0; i < rows.Count; i++)
+        {
+            WriteRow(sheet, i + 2, rows[i]);
+        }
+
+        Dropdown(sheet, 7, ["yes", "no"]);
+        Dropdown(sheet, 12, ["Remove", "Exclude", "Replace", "Inherit"]);
+        Finish(sheet);
+
+        var reference = Header(workbook.Worksheets.Add("Filters"), FilterReferenceHeaders);
+        for (var i = 0; i < filters.Count; i++)
+        {
+            var f = filters[i];
+            var values = string.Join(" | ", f.Values.Select(v => v.Value));
+            WriteRow(reference, i + 2, [f.Key, f.Name, f.IsFromLibrary ? "Filter library" : "Product options", f.IsActive ? "yes" : "no", values.Length > 30_000 ? values[..30_000] : values]);
+        }
+
+        Finish(reference);
+        Instructions(workbook, FilterListNotes);
+        return Save(workbook);
+    }
 
     /// <summary>One kind of record on its own: the same sheet as its template, filled in.</summary>
     public static byte[] Sheet(CatalogImportEntityType entityType, ParsedCatalogPackage package)
@@ -283,6 +320,7 @@ internal static class ClientSheetsWriter
             }));
             sheet.Cell(row, 18).Value = groupRules;
             sheet.Cell(row, 19).Value = product.SortOrder?.ToString() ?? string.Empty;
+            WriteLimits(sheet, row, product.Limits, false);
             row++;
 
             foreach (var variant in variantsByProduct.GetValueOrDefault(product.ImportKey) ?? [])
@@ -319,12 +357,27 @@ internal static class ClientSheetsWriter
                 sheet.Cell(row, 17).Value = variant.Operation == CatalogImportOperation.Auto ? string.Empty : variant.Operation.ToString();
                 sheet.Cell(row, 19).Value = variant.SortOrder?.ToString() ?? string.Empty;
                 sheet.Cell(row, 21).Value = variant.ReplaceOptions ? "Yes" : string.Empty;
+                WriteLimits(sheet, row, variant.Limits, true);
                 row++;
             }
         }
 
         Finish(sheet);
         return variantNames;
+    }
+
+    private static void WriteLimits(IXLWorksheet sheet, int row, ParsedLimits? limits, bool own)
+    {
+        if (limits is null)
+        {
+            return;
+        }
+
+        var cells = ParsedLimits.Cells(limits.On(ParsedLimits.Unlimited), own);
+        for (var i = 0; i < cells.Length; i++)
+        {
+            sheet.Cell(row, 23 + i).Value = cells[i];
+        }
     }
 
     private static string OwnList(IEnumerable<string>? items) =>
@@ -532,6 +585,20 @@ internal static class ClientSheetsWriter
         ("ClearFields", "No", "Fields to empty, separated by ';': Parent, Description, Color or Icon. A blank cell otherwise keeps what is there."),
     ];
 
+    private static readonly (string, string, string)[] FilterListNotes =
+    [
+        ("CategorySlug", "Yes", $"The category whose list this row is about. {ParsedFilterListRow.DefaultSlug} is the store's default list, which categories without a list of their own follow. Categories that are not in the file keep their lists."),
+        ("CategoryName / ListState / FilterName", "No", "For your reference only. ListState says whether the category has its own list or which one it follows; typing in it does nothing (use Operation)."),
+        ("FilterKey", "To change a filter", "The filter's key, from the Filters tab: a filter of the library or a product option group. Our export writes one row without a key for a category that follows another list; it changes nothing."),
+        ("SortOrder", "No", "The filter's place on the list: 1 is the first. Blank keeps its place; a new filter goes to the end."),
+        ("Visible", "No", "yes or no. no keeps the filter on the list with its settings but hides it from customers."),
+        ("NameEN / NameAR", "No", "The name customers see in this category instead of the filter's own name."),
+        ("ShowWhenFilter / ShowWhenValues", "No", "Show the filter only after the customer picks one of these values of another filter of the same list. Several values are separated by |."),
+        ("Operation", "No", "Blank adds the filter or changes the cells you filled. Remove takes it off this list. Exclude hides it. Replace (on every row of the category) makes these rows the whole list. Inherit (one row, FilterKey blank) deletes the category's own list so that it follows its parent again. The filter itself is never deleted."),
+        ("ClearFields", "No", "Cells to empty, separated by ';': NameEN, NameAR, ShowWhen. A blank cell otherwise keeps what is there."),
+        ("Categories that follow a list", "", "The first change to such a category gives it a list of its own, copied from the one it follows. From then on it no longer changes with it."),
+    ];
+
     private static readonly (string, string, string)[] ProductNotes =
     [
         ("SKU", "Yes", "Parent: any code of your own that its variants name in ParentSKU. Variant: the variant's real SKU."),
@@ -550,9 +617,11 @@ internal static class ClientSheetsWriter
         ("Operation", "No", "Auto, Create, Update, Move, Replace or Skip; anything else is an error. Blank/Auto follows the wizard's duplicate strategy; the others apply that named action only."),
         ("GroupRules", "No", "Parent: Duration:Duration:Required;Region:Region:Optional:Duration=1 Month. Marks a group optional, or conditional on the option that reveals it."),
         ("SortOrder", "No", "Display position of a parent or variant. Blank keeps the current value."),
-        ("ClearFields", "No", "Semicolon-separated fields to clear explicitly (e.g. Description;AdditionalDescription). Variant: Name, Description, AdditionalDescription, PrimaryCategory, AdditionalCategories, InternalCategories and MainImageRef make it follow its parent again. Blank cells otherwise preserve existing data."),
+        ("ClearFields", "No", "Semicolon-separated fields to clear explicitly (e.g. Description;AdditionalDescription). Variant: Name, Description, AdditionalDescription, PrimaryCategory, AdditionalCategories, InternalCategories, MainImageRef and PurchaseLimits make it follow its parent again. Blank cells otherwise preserve existing data."),
         ("ReplaceOptions", "Variants", "Yes/No. Yes replaces the variant's option set with VariantOptions, removing obsolete assignments; an empty VariantOptions clears them. Without it only the groups named in VariantOptions change."),
         ("OwnFields", "Variants", "The columns this variant has a value of its own in (our export fills it). Needed only for NameEN and NameAR, which are otherwise read as the built name."),
+        ("MaxPerOrder / MaxPerDay", "No", "The most one order may hold, and the most one customer may buy in a day: a whole number, or (none) for no maximum. Blank changes nothing."),
+        ("ManualReview / EliteExempt", "No", "yes or no: whether orders wait for a review by hand, and whether Elite members are exempt from the limits. Variant: these four columns are blank while it follows its parent. Filling one gives it limits of its own, and the other three are taken over from the parent."),
     ];
 
     private static readonly (string, string, string)[] PricingNotes =
