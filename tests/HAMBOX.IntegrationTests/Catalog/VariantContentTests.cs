@@ -7,6 +7,7 @@ using HAMBOX.Modules.Catalog.Application.Features.Inventory;
 using HAMBOX.Modules.Catalog.Application.Features.Products;
 using HAMBOX.Modules.Catalog.Application.Features.Products.GetProductById;
 using HAMBOX.Modules.Catalog.Application.Features.Products.GetProductFacets;
+using HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Filters;
@@ -71,8 +72,8 @@ public sealed class VariantContentTests(CatalogImportHarness harness) : IClassFi
         return facets.Value.FirstOrDefault(f => f.Key == seed.Key)?.Options.ToDictionary(o => o.Value, o => o.Count) ?? [];
     }
 
-    private static Task<bool> FoundAsync(CatalogDbContext db, Seeded seed, string value) =>
-        ProductQueryFilters.ApplyAttributeFilters(db.Products, db, Pick(seed, value)).AnyAsync(p => p.Id == seed.Product);
+    private static async Task<bool> FoundAsync(CatalogDbContext db, Seeded seed, string value) =>
+        await (await ProductOffers.ResolveAsync(db, new OfferFilter(Pick(seed, value)), default)).Apply(db.Products).AnyAsync(p => p.Id == seed.Product);
 
     [Fact]
     public async Task Filters_UseWhatEachVariantSays_AndTheProductsAnswerForTheRest()

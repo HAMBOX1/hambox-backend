@@ -1,4 +1,6 @@
 using HAMBOX.Application.Fulfillment;
+using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Infrastructure.Services;
 using HAMBOX.Modules.Catalog.Application.Features.Instructions.SaveProductInstructions;
 using HAMBOX.Modules.Catalog.Application.Features.Inventory;
 using HAMBOX.Modules.Catalog.Application.Features.Products;
@@ -30,6 +32,9 @@ namespace HAMBOX.UnitTests.Catalog.Products;
 /// </summary>
 public sealed class ProductModuleHardeningTests
 {
+    private static IInventoryEngine StockEngine(TestCatalogDbContext db) =>
+        new InventoryEngine(db, new FakeCurrentUserService("admin-1"), new FakePlatformSettingsProvider(), new FakeCommerceVariantUsageProvider());
+
     private sealed class NoSupplierRouter : IFulfillmentRouter
     {
         public Task<FulfillmentReadiness> GetReadinessAsync(Guid variantId, CancellationToken cancellationToken = default) =>
@@ -85,7 +90,7 @@ public sealed class ProductModuleHardeningTests
     {
         var (db, active, _, _) = await SeedAsync();
         var handler = new GetProductsQueryHandler(
-            db, new FakeCurrentUserService(null), FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new NoSupplierRouter(),
+            db, new FakeCurrentUserService(null), FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new NoSupplierRouter(), StockEngine(db),
             NullLogger<GetProductsQueryHandler>.Instance);
 
         var result = await handler.Handle(new GetProductsQuery(1, 50, null, requested, null, null), CancellationToken.None);
@@ -96,11 +101,27 @@ public sealed class ProductModuleHardeningTests
     }
 
     [Fact]
+    public async Task ProductList_ACollection_StillLimitsWhatCustomersSee()
+    {
+        var (db, active, _, _) = await SeedAsync();
+        var handler = new GetProductsQueryHandler(
+            db, new FakeCurrentUserService(null), FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new NoSupplierRouter(), StockEngine(db),
+            NullLogger<GetProductsQueryHandler>.Instance);
+        var collection = Guid.NewGuid();
+        Assert.Empty((await handler.Handle(new GetProductsQuery(1, 50, null, null, null, null, CollectionId: collection), CancellationToken.None)).Value.Items);
+
+        db.ProductCollectionItems.Add(active.AddToCollection(collection)!);
+        await db.SaveChangesAsync();
+
+        Assert.Single((await handler.Handle(new GetProductsQuery(1, 50, null, null, null, null, CollectionId: collection), CancellationToken.None)).Value.Items);
+    }
+
+    [Fact]
     public async Task ProductList_Admin_StillSeesEveryStatus()
     {
         var (db, _, _, _) = await SeedAsync();
         var handler = new GetProductsQueryHandler(
-            db, new FakeCurrentUserService("admin-1"), StaffPermissions(), new FakeMembershipAccessProvider(), new NoSupplierRouter(),
+            db, new FakeCurrentUserService("admin-1"), StaffPermissions(), new FakeMembershipAccessProvider(), new NoSupplierRouter(), StockEngine(db),
             NullLogger<GetProductsQueryHandler>.Instance);
 
         var result = await handler.Handle(new GetProductsQuery(1, 50, null, null, null, null), CancellationToken.None);
@@ -355,7 +376,7 @@ public sealed class ProductModuleHardeningTests
         await db.SaveChangesAsync();
 
         GetProductsQueryHandler Handler(string? userId) => new(
-            db, new FakeCurrentUserService(userId), userId is null ? FakeCurrentUserPermissions.None : StaffPermissions(), new FakeMembershipAccessProvider(), new NoSupplierRouter(),
+            db, new FakeCurrentUserService(userId), userId is null ? FakeCurrentUserPermissions.None : StaffPermissions(), new FakeMembershipAccessProvider(), new NoSupplierRouter(), StockEngine(db),
             NullLogger<GetProductsQueryHandler>.Instance);
 
         var anonymous = await Handler(null).Handle(new GetProductsQuery(1, 100000, null, null, null, null), CancellationToken.None);
@@ -413,7 +434,7 @@ public sealed class ProductModuleHardeningTests
         // An admin-portal token that holds no Catalog.Products.View (e.g. a Dashboard-only role).
         var handler = new GetProductsQueryHandler(
             db, new FakeCurrentUserService("dashboard-only"), FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(),
-            new NoSupplierRouter(), NullLogger<GetProductsQueryHandler>.Instance);
+            new NoSupplierRouter(), StockEngine(db), NullLogger<GetProductsQueryHandler>.Instance);
 
         var result = await handler.Handle(new GetProductsQuery(1, 50, null, ProductStatus.Draft, null, null), CancellationToken.None);
 
@@ -432,7 +453,7 @@ public sealed class ProductModuleHardeningTests
         await db.SaveChangesAsync();
         var handler = new GetProductsQueryHandler(
             db, new FakeCurrentUserService("admin-1"), StaffPermissions(costs: holdsViewCosts), new FakeMembershipAccessProvider(),
-            new NoSupplierRouter(), NullLogger<GetProductsQueryHandler>.Instance);
+            new NoSupplierRouter(), StockEngine(db), NullLogger<GetProductsQueryHandler>.Instance);
 
         var result = await handler.Handle(new GetProductsQuery(1, 50, null, ProductStatus.Active, null, null), CancellationToken.None);
 
@@ -458,7 +479,7 @@ public sealed class ProductModuleHardeningTests
         await db.SaveChangesAsync();
         var handler = new GetProductsQueryHandler(
             db, new FakeCurrentUserService("admin-1"), StaffPermissions(costs: true), new FakeMembershipAccessProvider(),
-            new NoSupplierRouter(), NullLogger<GetProductsQueryHandler>.Instance);
+            new NoSupplierRouter(), StockEngine(db), NullLogger<GetProductsQueryHandler>.Instance);
 
         var result = await handler.Handle(new GetProductsQuery(1, 50, null, ProductStatus.Active, null, null), CancellationToken.None);
 

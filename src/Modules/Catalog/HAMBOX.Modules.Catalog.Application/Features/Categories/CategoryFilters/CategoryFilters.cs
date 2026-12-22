@@ -1,5 +1,6 @@
 using HAMBOX.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Filters;
@@ -56,37 +57,7 @@ internal static class CategoryFilterResolver
             return [];
         }
 
-        var parents = await db.Categories.AsNoTracking()
-            .Where(c => c.ParentId != null)
-            .Select(c => new { c.Id, ParentId = c.ParentId!.Value })
-            .ToListAsync(cancellationToken);
-        var scope = new List<Guid> { root };
-        for (var i = 0; i < scope.Count; i++)
-        {
-            scope.AddRange(parents.Where(p => p.ParentId == scope[i] && !scope.Contains(p.Id)).Select(p => p.Id));
-        }
-
-        return scope;
-    }
-
-    /// <summary>The category and all of its ancestors (e.g. Xbox Games and Xbox), nearest first; empty for no category.</summary>
-    public static async Task<IReadOnlyList<Guid>> AncestorChainAsync(
-        ICatalogDbContext db,
-        Guid? categoryId,
-        CancellationToken cancellationToken)
-    {
-        var chain = new List<Guid>();
-        var current = categoryId;
-        while (current is { } id && !chain.Contains(id))
-        {
-            chain.Add(id);
-            current = await db.Categories.AsNoTracking()
-                .Where(c => c.Id == id)
-                .Select(c => c.ParentId)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-
-        return chain;
+        return (await CategoryTree.LoadAsync(db, cancellationToken)).Descendants(root);
     }
 
     /// <summary>
@@ -109,19 +80,10 @@ internal static class CategoryFilterResolver
             return null;
         }
 
-        var visited = new HashSet<Guid>();
-        var current = categoryId;
-        while (current is { } id && visited.Add(id))
+        var chain = categoryId is { } id ? (await CategoryTree.LoadAsync(db, cancellationToken)).Chain(id) : [];
+        foreach (var above in chain.Where(configured.Contains))
         {
-            if (configured.Contains(id))
-            {
-                return id;
-            }
-
-            current = await db.Categories.AsNoTracking()
-                .Where(c => c.Id == id)
-                .Select(c => c.ParentId)
-                .FirstOrDefaultAsync(cancellationToken);
+            return above;
         }
 
         return configured.Contains(CategoryFacetSetting.DefaultCategoryId) ? CategoryFacetSetting.DefaultCategoryId : null;

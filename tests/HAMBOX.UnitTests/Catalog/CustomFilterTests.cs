@@ -1,6 +1,7 @@
 using HAMBOX.Modules.Catalog.Application.Features.Filters;
 using HAMBOX.Modules.Catalog.Application.Features.Products;
 using HAMBOX.Modules.Catalog.Application.Features.Products.GetProductFacets;
+using HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
 using HAMBOX.Modules.Catalog.Domain.Products;
@@ -148,10 +149,7 @@ public sealed class CustomFilterTests
         await CreateAsync(db, GameMode());
         await AssignAsync(db, [products[2].Id], "game-mode", ["multiplayer"], FilterAssignMode.Merge);
 
-        var matching = ProductQueryFilters.ApplyAttributeFilters(
-            db.Products,
-            db,
-            new Dictionary<string, IReadOnlyList<string>> { ["game-mode"] = ["multiplayer"] });
+        var matching = (await ProductOffers.ResolveAsync(db, new OfferFilter(new Dictionary<string, IReadOnlyList<string>> { ["game-mode"] = ["multiplayer"] }), CancellationToken.None)).Apply(db.Products);
 
         Assert.Equal([products[2].Id], await matching.Select(p => p.Id).ToArrayAsync());
     }

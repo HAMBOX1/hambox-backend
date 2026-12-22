@@ -15,6 +15,7 @@ using HAMBOX.Modules.Catalog.Application.Features.Products.GetProductFacets;
 using HAMBOX.Modules.Catalog.Application.Features.Products.GetProducts;
 using HAMBOX.Modules.Catalog.Application.Features.Products.GetProductStatusCounts;
 using HAMBOX.Modules.Catalog.Application.Features.Products.MergeProducts;
+using HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
 using HAMBOX.Modules.Catalog.Application.Features.Products.UpdateProduct;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Identity.Application.Authorization;
@@ -55,12 +56,17 @@ internal static class ProductEndpoints
             [FromQuery] decimal? minPrice = null,
             [FromQuery] decimal? maxPrice = null,
             [FromQuery] bool pendingMergeOnly = false,
-            [FromQuery] bool favoritesOnly = false) =>
+            [FromQuery] bool favoritesOnly = false,
+            [FromQuery] bool storefront = false,
+            [FromQuery] string? categoryIds = null,
+            [FromQuery] bool inStockOnly = false,
+            [FromQuery] string? section = null) =>
         {
             pageNumber = pageNumber <= 0 ? 1 : pageNumber;
             pageSize = pageSize == -1 ? -1 : (pageSize <= 0 ? 10 : pageSize); // -1 is the "show all" sentinel, resolved server-side in GetProductsQueryHandler
             var query = new GetProductsQuery(
-                pageNumber, pageSize, searchTerm, status, categoryId, sortBy, ParseAttributeFilters(attributes), collectionId, pendingMergeOnly, favoritesOnly, minPrice, maxPrice);
+                pageNumber, pageSize, searchTerm, status, categoryId, sortBy, ParseAttributeFilters(attributes), collectionId, pendingMergeOnly, favoritesOnly, minPrice, maxPrice,
+                storefront, ParseIds(categoryIds), inStockOnly, section);
             var result = await sender.Send(query);
 
             if (result.IsSuccess)
@@ -91,6 +97,24 @@ internal static class ProductEndpoints
             return result.IsSuccess ? TypedResults.Ok(result.Value) : TypedResults.BadRequest();
         })
         .WithName("GetProductPriceRange")
+        .AllowAnonymous();
+
+        // GET /api/v1/products/filter-panel: what the store's filter panel shows for a selection
+        group.MapGet("filter-panel", async Task<IResult> (
+            [FromQuery] string? searchTerm,
+            [FromQuery] string? categoryIds,
+            [FromQuery] string? attributes,
+            [FromQuery] decimal? minPrice,
+            [FromQuery] decimal? maxPrice,
+            [FromQuery] bool? inStockOnly,
+            [FromQuery] string? section,
+            ISender sender) =>
+        {
+            var result = await sender.Send(new GetStorefrontFilterPanelQuery(new StorefrontSelection(
+                searchTerm, ParseIds(categoryIds), ParseAttributeFilters(attributes), minPrice, maxPrice, inStockOnly ?? false, section)));
+            return result.IsSuccess ? TypedResults.Ok(result.Value) : TypedResults.BadRequest();
+        })
+        .WithName("GetStorefrontFilterPanel")
         .AllowAnonymous();
 
         // GET /api/v1/products/facets
@@ -391,6 +415,14 @@ internal static class ProductEndpoints
     /// Parses the storefront's <c>attributes</c> query param — a JSON object mapping option-group
     /// key to selected values, e.g. <c>{"platform":["pc","xbox"]}</c> — into a filter dictionary.
     /// </summary>
+    /// <summary>Comma separated ids; anything that is not one is skipped.</summary>
+    private static List<Guid> ParseIds(string? ids) =>
+        (ids ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(id => Guid.TryParse(id, out var parsed) ? parsed : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .Take(50)
+            .ToList();
+
     private static IReadOnlyDictionary<string, IReadOnlyList<string>>? ParseAttributeFilters(string? attributes)
     {
         if (string.IsNullOrWhiteSpace(attributes))

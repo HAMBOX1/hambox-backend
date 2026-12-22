@@ -7,10 +7,12 @@ using HAMBOX.Application.Membership;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Contracts;
 using HAMBOX.Modules.Catalog.Application.Features.Products.GetProductById;
+using HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
 using HAMBOX.Modules.Catalog.Application.Services;
 using HAMBOX.Modules.Catalog.Domain.Analytics;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
+using HAMBOX.Modules.Catalog.Domain.Products;
 using HAMBOX.SharedKernel.Results;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +27,7 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
     private readonly ICurrentUserPermissions _permissions;
     private readonly IMembershipAccessProvider _membershipAccess;
     private readonly IFulfillmentRouter _fulfillmentRouter;
+    private readonly IInventoryEngine _inventoryEngine;
     private readonly ILogger<GetProductsQueryHandler> _logger;
 
     public GetProductsQueryHandler(
@@ -33,6 +36,7 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
         ICurrentUserPermissions permissions,
         IMembershipAccessProvider membershipAccess,
         IFulfillmentRouter fulfillmentRouter,
+        IInventoryEngine inventoryEngine,
         ILogger<GetProductsQueryHandler> logger)
     {
         _dbContext = dbContext;
@@ -40,6 +44,7 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
         _permissions = permissions;
         _membershipAccess = membershipAccess;
         _fulfillmentRouter = fulfillmentRouter;
+        _inventoryEngine = inventoryEngine;
         _logger = logger;
     }
 
@@ -49,52 +54,49 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
         // be able to see parked duplicates via this flag — only honor it in an admin context.
         var pendingMergeOnly = request.PendingMergeOnly && IsStaff;
 
-        // Drafts, inactive and archived products are admin-only: an anonymous/customer caller is always
-        // pinned to Active regardless of the status they ask for.
-        var status = IsStaff ? request.Status : ProductStatus.Active;
-
-        // The storefront treats a platform as everything under it; the admin catalog list keeps the exact category.
-        var scope = IsStaff
-            ? null
-            : await Categories.CategoryFilters.CategoryFilterResolver.DescendantScopeAsync(_dbContext, request.CategoryId, cancellationToken);
-
-        var query = ProductQueryFilters.ApplyBaseFilters(
-            _dbContext.Products.AsNoTracking(),
-            request.SearchTerm,
-            request.CategoryId,
-            status,
-            request.CollectionId,
-            includePendingMerge: pendingMergeOnly,
-            db: _dbContext,
-            categoryScope: scope);
-
-        if (pendingMergeOnly)
+        // Drafts, inactive and archived products are admin-only: customers, and staff looking at the store, only get what is on sale,
+        // by the same rules as the filter panel. The admin list keeps the exact category and any status.
+        IQueryable<Product> query;
+        if (!IsStaff || request.Storefront)
         {
-            query = query.Where(p => p.PendingMergeIntoProductId != null);
+            var selection = new StorefrontSelection(
+                request.SearchTerm,
+                request.CategoryIds is { Count: > 0 } several ? several : request.CategoryId is { } one ? [one] : null,
+                request.AttributeFilters, request.MinPrice, request.MaxPrice, request.InStockOnly, request.Section);
+            query = (await StorefrontFilterContext.CreateAsync(
+                _dbContext, selection,
+                (products, token) => PurchasableVariants.FindAsync(_dbContext, _inventoryEngine, _fulfillmentRouter, products, token),
+                cancellationToken)).Products();
+            if (request.CollectionId is { } collection)
+            {
+                // A home page section can list a collection's products.
+                query = ProductQueryFilters.ApplyBaseFilters(query, null, null, null, collection, db: _dbContext);
+            }
         }
-
-        // Same admin-only gating as PendingMergeOnly above — favorites are a personal admin
-        // bookmark, never a storefront concept.
-        var favoritesOnly = request.FavoritesOnly && IsStaff;
-        if (favoritesOnly)
+        else
         {
-            query = query.Where(p => p.IsFavorite);
-        }
+            query = ProductQueryFilters.ApplyBaseFilters(
+                _dbContext.Products.AsNoTracking(),
+                request.SearchTerm,
+                request.CategoryId,
+                request.Status,
+                request.CollectionId,
+                includePendingMerge: pendingMergeOnly,
+                db: _dbContext);
 
-        query = ProductQueryFilters.ApplyAttributeFilters(query, _dbContext, request.AttributeFilters);
+            if (pendingMergeOnly)
+            {
+                query = query.Where(p => p.PendingMergeIntoProductId != null);
+            }
 
-        // Price range: a product's price is the cheapest of its active variants (their own price, else the product's).
-        if (request.MinPrice is not null || request.MaxPrice is not null)
-        {
-            var minPrice = request.MinPrice;
-            var maxPrice = request.MaxPrice;
-            // A product is in range when one of its buyable variants sells inside it (a product without variants: its own price).
-            query = query.Where(p =>
-                _dbContext.ProductVariants.Any(v => v.ProductId == p.Id && !v.IsDeleted && v.Status == ProductVariantStatus.Active && v.IsVisible
-                    && (v.PriceOverride ?? p.Price) >= (minPrice ?? 0m)
-                    && (maxPrice == null || (v.PriceOverride ?? p.Price) <= maxPrice))
-                || (!_dbContext.ProductVariants.Any(v => v.ProductId == p.Id && !v.IsDeleted && v.Status == ProductVariantStatus.Active && v.IsVisible)
-                    && p.Price >= (minPrice ?? 0m) && (maxPrice == null || p.Price <= maxPrice)));
+            // Favorites are a personal admin bookmark, never a storefront concept.
+            if (request.FavoritesOnly)
+            {
+                query = query.Where(p => p.IsFavorite);
+            }
+
+            query = (await ProductOffers.ResolveAsync(
+                _dbContext, new OfferFilter(request.AttributeFilters, request.MinPrice, request.MaxPrice), cancellationToken)).Apply(query);
         }
 
         // Sorting by cost, margin or stock would leak supplier economics through the ordering alone, so those
