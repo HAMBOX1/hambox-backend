@@ -46,12 +46,20 @@ internal sealed class GetCategoryTreeQueryHandler(ICatalogDbContext dbContext)
                 dbContext.ProductVariants.Where(v => !v.IsDeleted), vc => vc.VariantId, v => v.Id, (vc, v) => new { vc.CategoryId, v.ProductId }))
             .ToListAsync(cancellationToken);
 
+        // Links outlive a deleted product, and one waiting for a merge is not listed: count only what the products page shows.
+        var listed = (await dbContext.Products
+            .AsNoTracking()
+            .Where(p => p.PendingMergeIntoProductId == null)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
         // A product counts once per category it's assigned to (primary or additional), so
         // browsing "any assigned category" and this admin tree count stay consistent.
         var productCounts = primaryLinks
             .Select(l => (l.CategoryId, l.ProductId))
             .Concat(additionalLinks.Select(l => (l.CategoryId, l.ProductId)))
             .Concat(variantLinks.Select(l => (l.CategoryId, l.ProductId)))
+            .Where(l => listed.Contains(l.ProductId))
             .GroupBy(l => l.CategoryId)
             .ToDictionary(g => g.Key, g => g.Select(l => l.ProductId).Distinct().Count());
 

@@ -564,10 +564,10 @@ internal static class ClientSheetsWriter
         ("Sale Price", "No", "A temporary price below the Normal Price. Blank leaves the current sale as it is."),
         ("Elite Price", "No", "The price ELITE members pay."),
         ("Margin % columns", "No", "Calculated by the sheet. Ignored on import."),
-        ("Sale Start / Sale End", "No", "The days the Sale Price applies (both included). Times are UTC. With a Sale Price, a blank date means open-ended; dates without a Sale Price move the current sale."),
+        ("Sale Start / Sale End", "No", "The days the Sale Price applies (both included). Times are UTC. A blank date keeps the current one; to leave a side open, name it in ClearFields."),
         ("SKU", "Yes", "The variant's SKU. A blank price cell means 'leave that price as it is'."),
         ("Compare-at Price", "No", "The old price shown struck through next to the selling price."),
-        ("ClearFields", "No", "Prices to empty, separated by ';': Sale Price (ends the sale), Elite Price, Compare-at Price or Cost Price."),
+        ("ClearFields", "No", "What to empty, separated by ';': Sale Price (ends the sale), Sale Start, Sale End, Elite Price, Compare-at Price or Cost Price."),
     ];
 
     private static readonly (string, string, string)[] StockNotes =

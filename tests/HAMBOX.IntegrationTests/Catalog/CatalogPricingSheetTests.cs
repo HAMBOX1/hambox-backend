@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HAMBOX.IntegrationTests.Catalog;
 
 /// <summary>The Pricing sheet: an untouched export changes nothing, an edit changes only that price, and nothing unsafe gets through.</summary>
-public sealed class CatalogPricingSheetTests(CatalogImportHarness harness) : IClassFixture<CatalogImportHarness>
+public sealed class CatalogPricingSheetTests(CatalogImportHarness harness, Xunit.Abstractions.ITestOutputHelper output) : IClassFixture<CatalogImportHarness>
 {
     private static readonly CatalogPackageOptions WithCosts = new(IncludeSuppliers: true);
 
@@ -75,6 +75,8 @@ public sealed class CatalogPricingSheetTests(CatalogImportHarness harness) : ICl
         workbook.SaveAs(stream);
         return stream.ToArray();
     }
+
+    private static Dictionary<string, string> Cells(params (string Header, string Value)[] cells) => cells.ToDictionary(c => c.Header, c => c.Value);
 
     private static byte[] Row(params (string Header, string Value)[] cells) =>
         CatalogImportHarness.Sheet("Pricing", cells.ToDictionary(c => c.Header, c => c.Value));
@@ -269,5 +271,108 @@ public sealed class CatalogPricingSheetTests(CatalogImportHarness harness) : ICl
         (await ImportAsync(Edit(await ExportAsync(seed), seed.Full, ("Compare-at Price", 60)))).AssertCompleted();
 
         Assert.Equal(60m, (await VariantAsync(seed.Full)).ComparePrice);
+    }
+
+    [Fact]
+    public async Task ANewSalePriceWithBlankDates_KeepsTheSalesDates_UntilClearFieldsEmptiesThem()
+    {
+        var seed = await SeedAsync();
+
+        (await ImportAsync(Row(("SKU", seed.Full), ("Currency", "USD"), ("Sale Price", "14"), ("Sale Start", ""), ("Sale End", "")))).AssertCompleted();
+        var kept = await VariantAsync(seed.Full);
+        (await ImportAsync(Row(("SKU", seed.Full), ("Currency", "USD"), ("ClearFields", "Sale Start; Sale End")))).AssertCompleted();
+        var open = await VariantAsync(seed.Full);
+
+        Assert.Equal((14m, Utc(2027, 1, 1), Utc(2027, 1, 31, 23, 59, 59)), (kept.SalePrice!.Value, kept.SaleStartsOn!.Value, kept.SaleEndsOn!.Value));
+        Assert.Equal((14m, null, null), (open.SalePrice, open.SaleStartsOn, open.SaleEndsOn));
+    }
+
+    [Fact]
+    public async Task ANewSalePrice_OnASaleThatHasEnded_AsksForItsDates()
+    {
+        var seed = await SeedAsync();
+        await using (var db = harness.NewContext())
+        {
+            (await db.ProductVariants.SingleAsync(v => v.Sku == seed.Full)).SetSale(15m, Utc(2026, 1, 1), Utc(2026, 1, 31, 23, 59, 59));
+            await db.SaveChangesAsync();
+        }
+
+        var refused = await ImportAsync(Row(("SKU", seed.Full), ("Currency", "USD"), ("Sale Price", "14")));
+        Assert.Contains("ended on 2026-01-31", refused.Report.Rows.Single().Errors.Single());
+
+        (await ImportAsync(Row(("SKU", seed.Full), ("Currency", "USD"), ("Sale Price", "14"), ("ClearFields", "Sale Start; Sale End")))).AssertCompleted();
+        Assert.Equal((14m, null), ((await VariantAsync(seed.Full)).SalePrice, (await VariantAsync(seed.Full)).SaleEndsOn));
+    }
+
+    [Fact]
+    public async Task UndoingAPriceImport_BringsBackEveryPriceAndDate()
+    {
+        var seed = await SeedAsync();
+        var before = await SnapshotAsync(seed);
+
+        (await ImportAsync(CatalogImportHarness.Sheet("Pricing",
+            Cells(("SKU", seed.Full), ("Currency", "USD"), ("Compare-at Price", ""), ("ClearFields", "Sale Price; Elite Price; Compare-at Price; Cost Price")),
+            Cells(("SKU", seed.Odd), ("Currency", "USD"), ("Compare-at Price", "70"), ("ClearFields", "Sale End"))))).AssertCompleted();
+        Assert.NotEqual(before, await SnapshotAsync(seed));
+
+        await UndoLastAsync();
+        Assert.Equal(before, await SnapshotAsync(seed));
+    }
+
+    private async Task UndoLastAsync()
+    {
+        await using var db = harness.NewContext();
+        await harness.RestoreAsync(new((await db.CatalogOperations.OrderByDescending(o => o.OccurredOnUtc).FirstAsync()).Id));
+    }
+
+    [Fact]
+    public async Task TenThousandPrices_RoundTripWithoutAChange_AndAreUpdated()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        List<Guid> ids = [];
+        await using (var db = harness.NewContext())
+        {
+            var category = Category.Create("ف", $"Big {tag}", $"big-{tag}");
+            db.Add(category);
+            for (var p = 0; p < 2000; p++)
+            {
+                var product = Product.Create("م", $"Big {p} {tag}", "و", "d", 33m, category.Id);
+                ids.Add(product.Id);
+                db.Add(product);
+                for (var v = 0; v < 5; v++)
+                {
+                    var variant = ProductVariant.Create(product.Id, $"BIG-{tag}-{p}-{v}", priceOverride: 20m + v);
+                    variant.SetSale(15m, Utc(2027, 1, 1), Utc(2027, 1, 31, 23, 59, 59));
+                    db.Add(variant);
+                }
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var file = await harness.ExportSheetAsync(CatalogImportEntityType.Pricing, [.. ids], options: WithCosts);
+        var exported = clock.Elapsed;
+        clock.Restart();
+        var same = await ImportAsync(file);
+        var unchanged = clock.Elapsed;
+        same.AssertCompleted();
+        Assert.Equal((10_000, 0), (same.Report.Rows.Count, same.Summary!.UpdatedCount));
+
+        using var workbook = new XLWorkbook(new MemoryStream(file));
+        var sheet = workbook.Worksheet("Pricing");
+        var column = sheet.Row(2).CellsUsed().First(c => c.GetString() == "Sale Price").Address.ColumnNumber;
+        foreach (var row in sheet.RowsUsed().Skip(2))
+        {
+            row.Cell(column).Value = 14;
+        }
+
+        using var edited = new MemoryStream();
+        workbook.SaveAs(edited);
+        clock.Restart();
+        var changed = await ImportAsync(edited.ToArray());
+        changed.AssertCompleted();
+        Assert.Equal(10_000, changed.Summary!.UpdatedCount);
+        output.WriteLine($"10,000 prices: export {exported.TotalSeconds:0.0}s, unchanged import {unchanged.TotalSeconds:0.0}s, update {clock.Elapsed.TotalSeconds:0.0}s");
     }
 }

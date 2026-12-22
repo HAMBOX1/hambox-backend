@@ -145,11 +145,15 @@ public static partial class CatalogImportMatcher
             DateTimeOffset? end = null;
             if (sale is not null)
             {
-                // A row with a sale price describes the whole sale, so a blank date means open-ended; dates alone move the current one.
+                // A blank date keeps the sale's own; ClearFields is how to leave that side open.
                 start = row.SaleStart is { } from ? (CatalogSaleWindow.SameStart(current.SaleStartsOn, from) ? current.SaleStartsOn : CatalogSaleWindow.ReadStart(from))
-                    : row.SalePrice is null ? current.SaleStartsOn : null;
+                    : CatalogImportText.Names(row.ClearFields, "Sale Start", "SaleStart") ? null : current.SaleStartsOn;
                 end = row.SaleEnd is { } to ? (CatalogSaleWindow.SameEnd(current.SaleEndsOn, to) ? current.SaleEndsOn : CatalogSaleWindow.ReadEnd(to))
-                    : row.SalePrice is null ? current.SaleEndsOn : null;
+                    : CatalogImportText.Names(row.ClearFields, "Sale End", "SaleEnd") ? null : current.SaleEndsOn;
+                if (newSale is not null && row.SaleEnd is null && end < now)
+                {
+                    errors.Add($"The sale ended on {end.Value.UtcDateTime:yyyy-MM-dd}, so this Sale Price would not apply. Give a new Sale End, or name Sale End in ClearFields.");
+                }
             }
             else if (!saleEnded && (row.SaleStart is not null || row.SaleEnd is not null))
             {

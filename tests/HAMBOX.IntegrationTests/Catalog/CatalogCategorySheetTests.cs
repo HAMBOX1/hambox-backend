@@ -1,4 +1,7 @@
 using ClosedXML.Excel;
+using HAMBOX.Modules.Catalog.Application.Features.Categories.GetCategoryTree;
+using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
+using HAMBOX.Modules.Catalog.Application.Features.Products;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Collections;
 using HAMBOX.Modules.Catalog.Domain.Enums;
@@ -180,6 +183,53 @@ public sealed class CatalogCategorySheetTests(CatalogImportHarness harness) : IC
         // What it takes over from its parent comes with the parent's name and condition.
         Assert.Equal(("Genre!", seed.Keys[0]), (rows.Single(r => r.GroupKey == seed.Keys[2]).DisplayNameEn, rows.Single(r => r.GroupKey == seed.Keys[2]).DependsOnGroupKey));
         Assert.True(await db.FilterListHistories.AnyAsync(h => h.CategoryId == seed.Child));
+    }
+
+    [Fact]
+    public async Task UndoingACategoryImport_BringsBackTheFilterListWithItsLabelsAndOrder()
+    {
+        var seed = await SeedAsync();
+        var before = await SnapshotAsync(seed);
+
+        (await harness.ImportAsync(CatalogImportHarness.Sheet("Categories", Row(("CategoryKey", seed.RootSlug), ("Slug", seed.RootSlug),
+            ("FilterGroups", $"{seed.Keys[3]};{seed.Keys[1]}"), ("SortOrder", "4")), Row(("CategoryKey", seed.ChildSlug), ("Slug", seed.ChildSlug), ("ClearFields", "FilterGroups"))),
+            CatalogImportEntityType.Categories)).AssertCompleted();
+        Assert.NotEqual(before, await SnapshotAsync(seed));
+
+        await using var db = harness.NewContext();
+        await harness.RestoreAsync(new((await db.CatalogOperations.OrderByDescending(o => o.OccurredOnUtc).FirstAsync()).Id));
+        Assert.Equal(before, await SnapshotAsync(seed));
+    }
+
+    [Fact]
+    public async Task TheTreesCount_IsWhatTheProductsPageLists()
+    {
+        var seed = await SeedAsync();
+        await using (var db = harness.NewContext())
+        {
+            Product Add(string name)
+            {
+                var product = Product.Create("م", $"{name} {seed.Tag}", "و", "d", 5m, seed.Root);
+                product.SetAdditionalCategories([seed.Leaf]);
+                db.Add(product);
+                return product;
+            }
+
+            var target = Add("Kept");
+            Add("Waiting for a merge").SetPendingMerge(target.Id);
+            var deleted = Add("Deleted");
+            await db.SaveChangesAsync();
+            db.Remove(deleted);
+            await db.SaveChangesAsync();
+        }
+
+        await using var read = harness.NewContext();
+        var tree = (await new GetCategoryTreeQueryHandler(read).Handle(new GetCategoryTreeQuery(), default)).Value;
+        foreach (var id in new[] { seed.Root, seed.Leaf })
+        {
+            Assert.Equal(1, await ProductQueryFilters.ApplyBaseFilters(read.Products, null, id, null, db: read).CountAsync());
+            Assert.Equal(1, tree.Single(c => c.Id == id).ProductCount);
+        }
     }
 
     [Fact]

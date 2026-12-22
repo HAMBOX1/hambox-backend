@@ -53,9 +53,9 @@ and the export have the same columns, and importing an untouched export changes 
   - `Normal`, `Sale`, `Elite` and `Compare-at` must be above zero, also after conversion to USD. `Sale` must be below `Normal`, and
     `Normal` cannot be lowered to or below a sale that has not ended.
   - `Currency` is required next to an amount. The check shows the USD price that will be saved: `25.00 (100.00 SAR)`.
-  - Dates are UTC. A `Sale End` without a time means the whole day. A row with a `Sale Price` describes the whole sale (a blank date
-    is open-ended); dates without one move the current sale.
-  - `ClearFields`: `Sale Price` (ends the sale), `Elite Price`, `Compare-at Price`, `Cost Price`. `Normal Price` cannot be cleared.
+  - Dates are UTC. A `Sale End` without a time means the whole day. A blank date keeps the current one; naming it in
+    `ClearFields` leaves that side open. A new `Sale Price` on a sale that has ended needs a new `Sale End`.
+  - `ClearFields`: `Sale Price` (ends the sale), `Sale Start`, `Sale End`, `Elite Price`, `Compare-at Price`, `Cost Price`. `Normal Price` cannot be cleared.
   - The cost column needs `Catalog.Inventory.ViewCosts`: without it the export leaves it empty and the import refuses it.
 - An export from the products page covers the ticked products, else everything the filters match on every page, else the catalog.
 
