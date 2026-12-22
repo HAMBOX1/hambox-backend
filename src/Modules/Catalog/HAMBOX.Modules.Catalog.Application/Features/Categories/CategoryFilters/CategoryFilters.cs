@@ -1,5 +1,6 @@
 using HAMBOX.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Filters;
@@ -22,7 +23,8 @@ public sealed record CategoryFilterItemDto(
     int ProductCount,
     string? DependsOnGroupKey,
     IReadOnlyList<string> DependsOnValues,
-    int PublishedCount = 0);
+    int PublishedCount = 0,
+    bool IsSearchable = false);
 
 /// <summary>One option value of a filter group (used to pick the values another filter depends on).</summary>
 public sealed record FilterGroupValueDto(string Value, string Label);
@@ -56,37 +58,7 @@ internal static class CategoryFilterResolver
             return [];
         }
 
-        var parents = await db.Categories.AsNoTracking()
-            .Where(c => c.ParentId != null)
-            .Select(c => new { c.Id, ParentId = c.ParentId!.Value })
-            .ToListAsync(cancellationToken);
-        var scope = new List<Guid> { root };
-        for (var i = 0; i < scope.Count; i++)
-        {
-            scope.AddRange(parents.Where(p => p.ParentId == scope[i] && !scope.Contains(p.Id)).Select(p => p.Id));
-        }
-
-        return scope;
-    }
-
-    /// <summary>The category and all of its ancestors (e.g. Xbox Games and Xbox), nearest first; empty for no category.</summary>
-    public static async Task<IReadOnlyList<Guid>> AncestorChainAsync(
-        ICatalogDbContext db,
-        Guid? categoryId,
-        CancellationToken cancellationToken)
-    {
-        var chain = new List<Guid>();
-        var current = categoryId;
-        while (current is { } id && !chain.Contains(id))
-        {
-            chain.Add(id);
-            current = await db.Categories.AsNoTracking()
-                .Where(c => c.Id == id)
-                .Select(c => c.ParentId)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-
-        return chain;
+        return (await CategoryTree.LoadAsync(db, cancellationToken)).Descendants(root);
     }
 
     /// <summary>
@@ -109,19 +81,10 @@ internal static class CategoryFilterResolver
             return null;
         }
 
-        var visited = new HashSet<Guid>();
-        var current = categoryId;
-        while (current is { } id && visited.Add(id))
+        var chain = categoryId is { } id ? (await CategoryTree.LoadAsync(db, cancellationToken)).Chain(id) : [];
+        foreach (var above in chain.Where(configured.Contains))
         {
-            if (configured.Contains(id))
-            {
-                return id;
-            }
-
-            current = await db.Categories.AsNoTracking()
-                .Where(c => c.Id == id)
-                .Select(c => c.ParentId)
-                .FirstOrDefaultAsync(cancellationToken);
+            return above;
         }
 
         return configured.Contains(CategoryFacetSetting.DefaultCategoryId) ? CategoryFacetSetting.DefaultCategoryId : null;
@@ -209,7 +172,8 @@ internal sealed class GetCategoryFilterConfigQueryHandler(ICatalogDbContext db)
                 usageByKey.TryGetValue(r.GroupKey, out var u) ? u.Products : 0,
                 r.DependsOnGroupKey,
                 r.GetDependsOnValues(),
-                usageByKey.TryGetValue(r.GroupKey, out var live) ? live.Published : 0))
+                usageByKey.TryGetValue(r.GroupKey, out var live) ? live.Published : 0,
+                r.IsSearchable))
             .ToList();
 
         var listed = items.Select(i => i.GroupKey).ToHashSet();
@@ -252,7 +216,8 @@ public sealed record CategoryFilterInput(
     string? DisplayNameAr,
     bool IsVisible,
     string? DependsOnGroupKey = null,
-    IReadOnlyList<string>? DependsOnValues = null);
+    IReadOnlyList<string>? DependsOnValues = null,
+    bool IsSearchable = false);
 
 public sealed record SaveCategoryFilterConfigCommand(Guid CategoryId, IReadOnlyList<CategoryFilterInput> Items)
     : IRequest<Result>;
@@ -286,7 +251,8 @@ internal sealed class SaveCategoryFilterConfigCommandHandler(ICatalogDbContext d
                 item.IsVisible,
                 // A filter cannot depend on itself.
                 string.Equals(item.DependsOnGroupKey, item.GroupKey, StringComparison.OrdinalIgnoreCase) ? null : item.DependsOnGroupKey,
-                item.DependsOnValues));
+                item.DependsOnValues,
+                item.IsSearchable));
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -326,7 +292,7 @@ public static class FilterListSnapshots
         }
 
         var snapshot = current.OrderBy(s => s.SortOrder)
-            .Select(s => new CategoryFilterInput(s.GroupKey, s.DisplayNameEn, s.DisplayNameAr, s.IsVisible, s.DependsOnGroupKey, s.GetDependsOnValues()))
+            .Select(s => new CategoryFilterInput(s.GroupKey, s.DisplayNameEn, s.DisplayNameAr, s.IsVisible, s.DependsOnGroupKey, s.GetDependsOnValues(), s.IsSearchable))
             .ToList();
         db.FilterListHistories.Add(FilterListHistory.Create(
             categoryId, action, System.Text.Json.JsonSerializer.Serialize(snapshot), snapshot.Count, userId));
@@ -379,7 +345,7 @@ internal sealed class RestoreFilterListCommandHandler(ICatalogDbContext db, ICur
         {
             db.CategoryFacetSettings.Add(CategoryFacetSetting.Create(
                 request.CategoryId, item.GroupKey, item.DisplayNameEn, item.DisplayNameAr, order++, item.IsVisible,
-                item.DependsOnGroupKey, item.DependsOnValues));
+                item.DependsOnGroupKey, item.DependsOnValues, item.IsSearchable));
         }
 
         await db.SaveChangesAsync(cancellationToken);

@@ -35,7 +35,7 @@ public sealed class WhatsAppBotEngineHardeningTests
 
         return new MultiHandlerFakeSender(
             new GetCategoryTreeQueryHandler(catalogDb),
-            new GetProductsQueryHandler(catalogDb, currentUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new FakeFulfillmentRouter(), NullLogger<GetProductsQueryHandler>.Instance),
+            new GetProductsQueryHandler(catalogDb, currentUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new FakeFulfillmentRouter(), inventoryEngine, NullLogger<GetProductsQueryHandler>.Instance),
             new GetProductByIdQueryHandler(catalogDb, currentUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider()),
             new GetStorefrontProductConfigurationsQueryHandler(catalogDb, inventoryEngine, new FakeFulfillmentRouter(), new HAMBOX.UnitTests.Commerce.TestDoubles.FakeCommerceSettingsProvider()),
             new AddCartItemCommandHandler(commerceDb, catalogDb, currentUser, inventoryEngine, new FakeFulfillmentRouter(), cartResponseBuilder, new FakeMembershipAccessProvider()),

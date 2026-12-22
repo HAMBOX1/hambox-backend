@@ -22,7 +22,7 @@ public sealed record ParsedFilterListRow(
     int RowNumber, string CategorySlug, string? FilterKey, FilterListOperation Operation = FilterListOperation.Set,
     int? SortOrder = null, bool? IsVisible = null, string? NameEn = null, string? NameAr = null,
     string? ShowWhenFilter = null, IReadOnlyList<string>? ShowWhenValues = null,
-    IReadOnlyList<string>? ClearFields = null, IReadOnlyList<string>? ParseErrors = null)
+    IReadOnlyList<string>? ClearFields = null, IReadOnlyList<string>? ParseErrors = null, bool? IsSearchable = null)
 {
     /// <summary>Stands for the store's default list in the CategorySlug column; no real slug can look like it.</summary>
     public const string DefaultSlug = "(default)";
@@ -30,7 +30,7 @@ public sealed record ParsedFilterListRow(
     public string Label => FilterKey is null ? CategorySlug : $"{CategorySlug} › {FilterKey}";
 
     public bool SaysNothing => SortOrder is null && IsVisible is null && NameEn is null && NameAr is null
-        && ShowWhenFilter is null && ShowWhenValues is null && ClearFields is not { Count: > 0 };
+        && ShowWhenFilter is null && ShowWhenValues is null && IsSearchable is null && ClearFields is not { Count: > 0 };
 }
 
 /// <summary>A category's list after the import; null when it goes back to following another one.</summary>
@@ -358,6 +358,7 @@ internal sealed class FilterListPlanner
             IsVisible = row.IsVisible ?? current.IsVisible,
             DependsOnGroupKey = needs,
             DependsOnValues = values,
+            IsSearchable = row.IsSearchable ?? current.IsSearchable,
         };
     }
 
@@ -508,6 +509,7 @@ internal sealed class FilterListPlanner
         static string? When(CategoryFilterInput? item) =>
             item?.DependsOnGroupKey is { } needs ? $"{needs} = {string.Join('|', item.DependsOnValues ?? [])}" : null;
         static string? Shown(CategoryFilterInput? item) => item is null ? null : item.IsVisible ? "yes" : "no";
+        static string Search(CategoryFilterInput? item) => item?.IsSearchable == true ? "yes" : "no";
 
         foreach (var line in asked)
         {
@@ -535,6 +537,7 @@ internal sealed class FilterListPlanner
             Changed("NameEN", line.Before?.DisplayNameEn, line.After.DisplayNameEn);
             Changed("NameAR", line.Before?.DisplayNameAr, line.After.DisplayNameAr);
             Changed("ShowWhen", When(line.Before), When(line.After));
+            Changed("SearchBox", Search(line.Before), Search(line.After));
             line.Status = line.Before is null ? CatalogImportRowStatus.New : line.Changes.Count > 0 ? CatalogImportRowStatus.Updated : CatalogImportRowStatus.Duplicate;
         }
 

@@ -641,7 +641,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
         FilterListSnapshots.Record(catalogDb, categoryId, "Imported", current, userId);
         catalogDb.CategoryFacetSettings.RemoveRange(current);
         catalogDb.CategoryFacetSettings.AddRange(list.Select((f, order) => CategoryFacetSetting.Create(
-            categoryId, f.GroupKey, f.DisplayNameEn, f.DisplayNameAr, order, f.IsVisible, f.DependsOnGroupKey, f.DependsOnValues)));
+            categoryId, f.GroupKey, f.DisplayNameEn, f.DisplayNameAr, order, f.IsVisible, f.DependsOnGroupKey, f.DependsOnValues, f.IsSearchable)));
     }
 
     private async Task ApplyFilterListsAsync(FilterListPlan plan, ImportRunSummary summary, string? userId, CancellationToken cancellationToken)

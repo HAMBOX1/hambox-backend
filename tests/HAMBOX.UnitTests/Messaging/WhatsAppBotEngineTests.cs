@@ -54,7 +54,7 @@ public sealed class WhatsAppBotEngineTests
 
         var sender = new MultiHandlerFakeSender(
             new GetCategoryTreeQueryHandler(catalogDb),
-            new GetProductsQueryHandler(catalogDb, guestUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new FakeFulfillmentRouter(), NullLogger<GetProductsQueryHandler>.Instance),
+            new GetProductsQueryHandler(catalogDb, guestUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new FakeFulfillmentRouter(), inventoryEngine, NullLogger<GetProductsQueryHandler>.Instance),
             new GetProductByIdQueryHandler(catalogDb, guestUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider()),
             new GetStorefrontProductConfigurationsQueryHandler(catalogDb, inventoryEngine, new FakeFulfillmentRouter(), new HAMBOX.UnitTests.Commerce.TestDoubles.FakeCommerceSettingsProvider()),
             new AddCartItemCommandHandler(commerceDb, catalogDb, guestUser, inventoryEngine, new FakeFulfillmentRouter(), cartResponseBuilder, new FakeMembershipAccessProvider()),
@@ -130,7 +130,7 @@ public sealed class WhatsAppBotEngineTests
 
         var sender = new MultiHandlerFakeSender(
             new GetCategoryTreeQueryHandler(catalogDb),
-            new GetProductsQueryHandler(catalogDb, guestUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new FakeFulfillmentRouter(), NullLogger<GetProductsQueryHandler>.Instance),
+            new GetProductsQueryHandler(catalogDb, guestUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new FakeFulfillmentRouter(), inventoryEngine, NullLogger<GetProductsQueryHandler>.Instance),
             new GetProductByIdQueryHandler(catalogDb, guestUser, HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider()),
             new GetStorefrontProductConfigurationsQueryHandler(catalogDb, inventoryEngine, new FakeFulfillmentRouter(), new HAMBOX.UnitTests.Commerce.TestDoubles.FakeCommerceSettingsProvider()),
             new AddCartItemCommandHandler(commerceDb, catalogDb, guestUser, inventoryEngine, new FakeFulfillmentRouter(), cartResponseBuilder, new FakeMembershipAccessProvider()),

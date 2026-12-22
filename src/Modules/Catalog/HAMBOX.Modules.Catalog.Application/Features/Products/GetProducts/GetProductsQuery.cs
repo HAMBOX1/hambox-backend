@@ -6,6 +6,10 @@ using MediatR;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.Products.GetProducts;
 
+/// <param name="Storefront">Show staff what a customer sees; customers always get that.</param>
+/// <param name="CategoryIds">Storefront only: several categories at once, instead of <paramref name="CategoryId"/>.</param>
+/// <param name="InStockOnly">Storefront only.</param>
+/// <param name="Section">Storefront only: the tab the customer is on (see <see cref="Storefront.StorefrontSelection"/>).</param>
 public record GetProductsQuery(
     int PageNumber,
     int PageSize,
@@ -18,4 +22,8 @@ public record GetProductsQuery(
     bool PendingMergeOnly = false,
     bool FavoritesOnly = false,
     decimal? MinPrice = null,
-    decimal? MaxPrice = null) : IRequest<Result<PagedResult<ProductDto>>>;
+    decimal? MaxPrice = null,
+    bool Storefront = false,
+    IReadOnlyList<Guid>? CategoryIds = null,
+    bool InStockOnly = false,
+    string? Section = null) : IRequest<Result<PagedResult<ProductDto>>>;

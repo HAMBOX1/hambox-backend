@@ -82,6 +82,7 @@ public abstract class FilterListSheetTestBase(CatalogImportHarness harness)
         await using var db = harness.NewContext();
         return (await db.CategoryFacetSettings.AsNoTracking().Where(f => f.CategoryId == categoryId).OrderBy(f => f.SortOrder).ToListAsync())
             .Select(f => $"{f.GroupKey}{(f.IsVisible ? "" : " hidden")}{(f.DisplayNameEn is null ? "" : $" en={f.DisplayNameEn}")}{(f.DisplayNameAr is null ? "" : $" ar={f.DisplayNameAr}")}"
+                + (f.IsSearchable ? " search" : "")
                 + (f.DependsOnGroupKey is null ? "" : $" when {f.DependsOnGroupKey}={string.Join("|", f.GetDependsOnValues())}"))
             .ToArray();
     }
@@ -99,7 +100,7 @@ public abstract class FilterListSheetTestBase(CatalogImportHarness harness)
         if (lists)
         {
             lines.AddRange((await db.CategoryFacetSettings.AsNoTracking().OrderBy(f => f.CategoryId).ThenBy(f => f.SortOrder).ToListAsync())
-                .Select(f => $"{f.Id}|{f.CategoryId}|{f.GroupKey}|{f.DisplayNameEn}|{f.DisplayNameAr}|{f.SortOrder}|{f.IsVisible}|{f.DependsOnGroupKey}|{f.DependsOnValues}"));
+                .Select(f => $"{f.Id}|{f.CategoryId}|{f.GroupKey}|{f.DisplayNameEn}|{f.DisplayNameAr}|{f.SortOrder}|{f.IsVisible}|{f.DependsOnGroupKey}|{f.DependsOnValues}|{f.IsSearchable}"));
         }
 
         return string.Join('\n', lines);
@@ -238,6 +239,29 @@ public sealed class CatalogFilterListSheetTests(CatalogImportHarness harness) : 
         again.AssertCompleted();
         Assert.Equal(CatalogImportRowStatus.Duplicate, Result(again).Status);
         Assert.Equal(expected, await ListAsync(seed.Child));
+    }
+
+    [Fact]
+    public async Task TheSearchBox_IsOffUntilASheetAsksForIt_AndStaysOnWhenAFileDoesNotMentionIt()
+    {
+        var seed = await SeedAsync();
+        Assert.Equal(["no", "no"], (await ExportAsync(seed.Child)).Select(r => r["SearchBox"]));
+
+        var outcome = await ImportAsync(Row(seed.ChildSlug, seed.Keys[3], ("SearchBox", "yes")));
+
+        outcome.AssertCompleted();
+        Assert.Equal("no > yes", Change(outcome, "SearchBox"));
+        Assert.Single(Result(outcome).Changes!);
+        Assert.Equal(["yes", "no"], (await ExportAsync(seed.Child)).Select(r => r["SearchBox"]));
+
+        // A sheet from before the column existed, a move, and a whole replaced list all leave it as it is.
+        (await ImportAsync(Row(seed.ChildSlug, seed.Keys[3], ("NameEN", "Play")))).AssertCompleted();
+        (await ImportAsync(Row(seed.ChildSlug, seed.Keys[3], ("Operation", "Replace")))).AssertCompleted();
+        Assert.Equal([$"{seed.Keys[3]} en=Play search"], await ListAsync(seed.Child));
+
+        AssertRefused(await ImportAsync(Row(seed.ChildSlug, seed.Keys[3], ("SearchBox", "maybe"))), "SearchBox must be yes or no, not 'maybe'.");
+        (await ImportAsync(Row(seed.ChildSlug, seed.Keys[3], ("SearchBox", "no")))).AssertCompleted();
+        Assert.Equal([$"{seed.Keys[3]} en=Play"], await ListAsync(seed.Child));
     }
 
     [Fact]

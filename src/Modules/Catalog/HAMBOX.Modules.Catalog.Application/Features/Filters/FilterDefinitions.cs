@@ -1,5 +1,6 @@
 using HAMBOX.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Filters;
 using HAMBOX.SharedKernel.Errors;
@@ -411,27 +412,9 @@ internal sealed class GetProductPriceRangeQueryHandler(ICatalogDbContext db)
 {
     public async Task<Result<PriceRangeDto>> Handle(GetProductPriceRangeQuery request, CancellationToken cancellationToken)
     {
-        var query = Products.ProductQueryFilters.ApplyAttributeFilters(
-            Products.ProductQueryFilters.ApplyBaseFilters(
-                db.Products.AsNoTracking(), request.SearchTerm, request.CategoryId, ProductStatus.Active, db: db,
-                categoryScope: await Categories.CategoryFilters.CategoryFilterResolver.DescendantScopeAsync(db, request.CategoryId, cancellationToken)),
-            db,
-            request.AttributeFilters);
-
-        // Variants sell at their own price, else the product's. (Two plain queries: SQL Server cannot aggregate over a
-        // value taken from the outer product row inside a correlated subquery.)
-        var variantPrices = db.ProductVariants.AsNoTracking()
-            .Where(v => !v.IsDeleted && v.Status == ProductVariantStatus.Active && v.IsVisible)
-            .Join(query, v => v.ProductId, p => p.Id, (v, p) => v.PriceOverride ?? p.Price);
-        var noVariantPrices = query
-            .Where(p => !db.ProductVariants.Any(v => v.ProductId == p.Id && !v.IsDeleted && v.Status == ProductVariantStatus.Active && v.IsVisible))
-            .Select(p => p.Price);
-
-        var min = new[] { await variantPrices.MinAsync(x => (decimal?)x, cancellationToken), await noVariantPrices.MinAsync(x => (decimal?)x, cancellationToken) }
-            .Where(x => x.HasValue).Select(x => x!.Value).ToList();
-        var max = new[] { await variantPrices.MaxAsync(x => (decimal?)x, cancellationToken), await noVariantPrices.MaxAsync(x => (decimal?)x, cancellationToken) }
-            .Where(x => x.HasValue).Select(x => x!.Value).ToList();
-
-        return Result.Success(min.Count == 0 ? new PriceRangeDto(null, null) : new PriceRangeDto(min.Min(), max.Max()));
+        var selection = new StorefrontSelection(request.SearchTerm, request.CategoryId is { } id ? [id] : null, request.AttributeFilters);
+        var context = await StorefrontFilterContext.CreateAsync(db, selection, null, cancellationToken);
+        var (min, max) = await StorefrontFilterPanel.PriceRangeAsync(db, context, cancellationToken);
+        return Result.Success(new PriceRangeDto(min, max));
     }
 }

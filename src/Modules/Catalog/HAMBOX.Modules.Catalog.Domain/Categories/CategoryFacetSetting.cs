@@ -26,7 +26,8 @@ public sealed class CategoryFacetSetting : AggregateRoot
         int sortOrder,
         bool isVisible,
         string? dependsOnGroupKey,
-        IReadOnlyList<string>? dependsOnValues)
+        IReadOnlyList<string>? dependsOnValues,
+        bool isSearchable)
         : base(id)
     {
         CategoryId = categoryId;
@@ -37,6 +38,7 @@ public sealed class CategoryFacetSetting : AggregateRoot
         IsVisible = isVisible;
         DependsOnGroupKey = dependsOnGroupKey;
         DependsOnValues = dependsOnValues is { Count: > 0 } ? System.Text.Json.JsonSerializer.Serialize(dependsOnValues) : null;
+        IsSearchable = isSearchable;
     }
 
     public Guid CategoryId { get; private set; }
@@ -55,6 +57,9 @@ public sealed class CategoryFacetSetting : AggregateRoot
     /// <summary>JSON array of the option values of <see cref="DependsOnGroupKey"/> that switch this filter on.</summary>
     public string? DependsOnValues { get; private set; }
 
+    /// <summary>Customers get a search box inside this filter; off unless the admin asks for it.</summary>
+    public bool IsSearchable { get; private set; }
+
     /// <summary>The parent values as a list (empty when the filter has no condition).</summary>
     public IReadOnlyList<string> GetDependsOnValues() =>
         string.IsNullOrWhiteSpace(DependsOnValues)
@@ -69,7 +74,8 @@ public sealed class CategoryFacetSetting : AggregateRoot
         int sortOrder,
         bool isVisible,
         string? dependsOnGroupKey = null,
-        IReadOnlyList<string>? dependsOnValues = null)
+        IReadOnlyList<string>? dependsOnValues = null,
+        bool isSearchable = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(groupKey);
 
@@ -84,6 +90,7 @@ public sealed class CategoryFacetSetting : AggregateRoot
             string.IsNullOrWhiteSpace(dependsOnGroupKey) || dependsOnValues is not { Count: > 0 } ? null : dependsOnGroupKey.Trim(),
             dependsOnValues is { Count: > 0 } && !string.IsNullOrWhiteSpace(dependsOnGroupKey)
                 ? dependsOnValues.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
-                : null);
+                : null,
+            isSearchable);
     }
 }
