@@ -62,6 +62,27 @@ internal static class FilterMapping
         d.ModifiedBy, d.ModifiedOnUtc);
 }
 
+/// <summary>How many products use a filter and each of its values, whether the product says so or one of its variants does.</summary>
+internal static class FilterUsage
+{
+    public static async Task<(Dictionary<Guid, int> ByValue, Dictionary<Guid, int> ByFilter)> CountAsync(ICatalogDbContext db, Guid? filterId, CancellationToken cancellationToken)
+    {
+        var used = db.ProductFilterValues.AsNoTracking().Select(p => new { p.FilterId, p.FilterValueId, p.ProductId })
+            .Union(from own in db.VariantFilterValues.AsNoTracking()
+                join variant in db.ProductVariants.AsNoTracking() on own.VariantId equals variant.Id
+                where !variant.IsDeleted
+                select new { own.FilterId, own.FilterValueId, variant.ProductId })
+            .Where(u => filterId == null || u.FilterId == filterId);
+
+        // A value belongs to one filter, so its rows are already one per product.
+        var byValue = await used.GroupBy(u => u.FilterValueId).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+        var byFilter = await used.Select(u => new { u.FilterId, u.ProductId }).Distinct().GroupBy(u => u.FilterId).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+        return (byValue, byFilter);
+    }
+}
+
 public sealed record GetFilterDefinitionsQuery : IRequest<Result<IReadOnlyList<FilterDefinitionDto>>>;
 
 internal sealed class GetFilterDefinitionsQueryHandler(ICatalogDbContext db)
@@ -75,14 +96,7 @@ internal sealed class GetFilterDefinitionsQueryHandler(ICatalogDbContext db)
             .OrderBy(d => d.SortOrder).ThenBy(d => d.NameEn)
             .ToListAsync(cancellationToken);
 
-        var counts = await db.ProductFilterValues.AsNoTracking()
-            .GroupBy(p => p.FilterValueId)
-            .Select(g => new { g.Key, Count = g.Select(x => x.ProductId).Distinct().Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
-        var productCounts = await db.ProductFilterValues.AsNoTracking()
-            .GroupBy(p => p.FilterId)
-            .Select(g => new { g.Key, Count = g.Select(x => x.ProductId).Distinct().Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+        var (counts, productCounts) = await FilterUsage.CountAsync(db, null, cancellationToken);
 
         return Result.Success<IReadOnlyList<FilterDefinitionDto>>(
             definitions.Select(d => FilterMapping.ToDto(d, counts, productCounts.GetValueOrDefault(d.Id))).ToList());
@@ -184,13 +198,8 @@ internal sealed class SaveFilterDefinitionCommandHandler(ICatalogDbContext db, I
 
         await db.SaveChangesAsync(cancellationToken);
 
-        var counts = await db.ProductFilterValues.AsNoTracking().Where(p => p.FilterId == definition.Id)
-            .GroupBy(p => p.FilterValueId)
-            .Select(g => new { g.Key, Count = g.Select(x => x.ProductId).Distinct().Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
-        var productCount = await db.ProductFilterValues.AsNoTracking().Where(p => p.FilterId == definition.Id)
-            .Select(p => p.ProductId).Distinct().CountAsync(cancellationToken);
-        return Result.Success(FilterMapping.ToDto(definition, counts, productCount));
+        var (counts, productCounts) = await FilterUsage.CountAsync(db, definition.Id, cancellationToken);
+        return Result.Success(FilterMapping.ToDto(definition, counts, productCounts.GetValueOrDefault(definition.Id)));
     }
 }
 

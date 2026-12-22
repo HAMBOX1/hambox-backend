@@ -132,6 +132,32 @@ public sealed class VariantContentTests(CatalogImportHarness harness) : IClassFi
     }
 
     [Fact]
+    public async Task UsageOfAFilter_CountsVariantsThatAnswerForThemselves_UntilTheyAreDeleted()
+    {
+        var seed = await SeedAsync();
+        await using var db = harness.NewContext();
+        async Task<(int Filter, int Action, int Racing)> UsageAsync()
+        {
+            await using var read = harness.NewContext();
+            var all = await new GetFilterDefinitionsQueryHandler(read).Handle(new GetFilterDefinitionsQuery(), default);
+            var filter = all.Value.Single(f => f.Id == seed.Filter);
+            return (filter.ProductCount, filter.Values.Single(v => v.Value == "action").ProductCount, filter.Values.Single(v => v.Value == "racing").ProductCount);
+        }
+
+        Assert.Equal((1, 1, 0), await UsageAsync());
+        await SaveAsync(seed.A, new() { CategoryId = seed.Other, Filters = Pick(seed, "racing") });
+        Assert.Equal((1, 1, 1), await UsageAsync());
+
+        // Deleted for good: its answers and its category no longer hold anything.
+        (await db.ProductVariants.SingleAsync(v => v.Id == seed.A)).SoftDelete();
+        await db.SaveChangesAsync();
+        Assert.Equal((1, 1, 0), await UsageAsync());
+        Assert.False((await CountsAsync(seed)).GetValueOrDefault("racing") > 0);
+        await using var fresh = harness.NewContext();
+        Assert.True((await new DeleteCategoryCommandHandler(fresh).Handle(new DeleteCategoryCommand(seed.Other), default)).IsSuccess);
+    }
+
+    [Fact]
     public async Task Search_FindsAVariantsOwnName()
     {
         var seed = await SeedAsync();
