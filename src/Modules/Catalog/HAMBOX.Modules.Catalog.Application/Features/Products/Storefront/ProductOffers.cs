@@ -171,6 +171,16 @@ internal sealed class ProductOffers
     /// </summary>
     public async Task<Dictionary<(string Key, string Value), int>> CountAsync(IQueryable<Product> products, string? exceptKey, CancellationToken cancellationToken)
     {
+        var rows = await Answers(products, exceptKey)
+            .GroupBy(a => new { a.Key, a.Value })
+            .Select(g => new { g.Key.Key, g.Key.Value, Count = g.Count() })
+            .ToListAsync(cancellationToken);
+        return rows.GroupBy(r => (r.Key.ToLowerInvariant(), r.Value.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.Sum(r => r.Count));
+    }
+
+    /// <summary>Every value that each of <paramref name="products"/> offers, once each.</summary>
+    public IQueryable<Answer> Answers(IQueryable<Product> products, string? exceptKey = null)
+    {
         var variants = Variants(exceptKey).Where(v => products.Any(p => p.Id == v.ProductId));
         var options = OptionAnswers(db);
         Expression<Func<ProductVariant, VariantAnswer, Answer>> toAnswer = (v, a) => new Answer { ProductId = v.ProductId, Key = a.Key, Value = a.Value };
@@ -191,11 +201,7 @@ internal sealed class ProductOffers
             answers = answers.Union(WithoutVariants(products, exceptKey).Join(ProductTags(db), p => p.Id, a => a.ProductId, (_, a) => a));
         }
 
-        var rows = await answers
-            .GroupBy(a => new { a.Key, a.Value })
-            .Select(g => new { g.Key.Key, g.Key.Value, Count = g.Count() })
-            .ToListAsync(cancellationToken);
-        return rows.GroupBy(r => (r.Key.ToLowerInvariant(), r.Value.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.Sum(r => r.Count));
+        return answers;
     }
 
     /// <summary>Those that answer every choice but <paramref name="exceptKey"/>; null when that leaves nothing to answer.</summary>

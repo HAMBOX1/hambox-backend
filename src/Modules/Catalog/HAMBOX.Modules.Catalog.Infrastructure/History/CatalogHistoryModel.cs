@@ -8,6 +8,7 @@ using HAMBOX.Modules.Catalog.Domain.Filters;
 using HAMBOX.Modules.Catalog.Domain.Images;
 using HAMBOX.Modules.Catalog.Domain.Instructions;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
+using HAMBOX.Modules.Catalog.Domain.Navigation;
 using HAMBOX.Modules.Catalog.Domain.Products;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -15,8 +16,11 @@ using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.History;
 
-/// <summary>A property that names another record. Owned: the record is part of the one it names, not merely using it.</summary>
-internal sealed record HistoryReference(Type Dependent, string Property, Type Principal, bool Owned);
+/// <summary>
+/// A property that names another record. Owned: the record is part of the one it names, not merely using it. Loose: it may name
+/// something that is gone, so it is only used to show a name and never stands in the way of a restore.
+/// </summary>
+internal sealed record HistoryReference(Type Dependent, string Property, Type Principal, bool Owned, bool Loose = false);
 
 /// <summary>
 /// Which records the history covers. It is a list of what is in, so stock never slips into it: digital codes, batches,
@@ -30,7 +34,7 @@ internal static class CatalogHistoryModel
         typeof(ProductPlan), typeof(ProductCategory), typeof(ProductCollectionItem), typeof(ProductImage), typeof(ProductInstructions),
         typeof(ProductFilterValue), typeof(Category), typeof(CategoryFacetSetting), typeof(ProductCollection), typeof(FilterDefinition),
         typeof(FilterValue), typeof(VariantCategory), typeof(VariantCollectionItem), typeof(VariantFilter), typeof(VariantFilterValue), typeof(OptionGroupTemplate), typeof(OptionGroupTemplateOption), typeof(OptionDescriptionTemplate),
-        typeof(SupplierProductMapping),
+        typeof(SupplierProductMapping), typeof(StoreMenuItem),
     }.ToDictionary(t => t.Name);
 
     /// <summary>Bookkeeping, values worked out from others, and stock counters that sales move.</summary>
@@ -79,11 +83,16 @@ internal static class CatalogHistoryModel
         new(typeof(Category), nameof(Category.ParentId), typeof(Category), false),
         new(typeof(CategoryFacetSetting), nameof(CategoryFacetSetting.CategoryId), typeof(Category), true),
         new(typeof(ProductCollection), nameof(ProductCollection.ParentId), typeof(ProductCollection), false),
+        new(typeof(StoreMenuItem), nameof(StoreMenuItem.ParentId), typeof(StoreMenuItem), true),
+        new(typeof(StoreMenuItem), nameof(StoreMenuItem.CategoryId), typeof(Category), false, Loose: true),
         new(typeof(FilterValue), nameof(FilterValue.FilterId), typeof(FilterDefinition), true),
         new(typeof(OptionGroupTemplateOption), nameof(OptionGroupTemplateOption.TemplateId), typeof(OptionGroupTemplate), true),
         new(typeof(SupplierProductMapping), nameof(SupplierProductMapping.InternalProductId), typeof(Product), true),
         new(typeof(SupplierProductMapping), nameof(SupplierProductMapping.InternalProductVariantId), typeof(ProductVariant), true),
     ];
+
+    /// <summary>The references a restore must respect.</summary>
+    public static readonly IReadOnlyList<HistoryReference> Binding = References.Where(r => !r.Loose).ToList();
 
     private static readonly JsonSerializerOptions Json = new()
     {

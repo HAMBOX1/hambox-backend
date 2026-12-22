@@ -6,6 +6,7 @@ using HAMBOX.Modules.Catalog.Domain.History;
 using HAMBOX.Modules.Catalog.Domain.Images;
 using HAMBOX.Modules.Catalog.Domain.Instructions;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
+using HAMBOX.Modules.Catalog.Domain.Navigation;
 using HAMBOX.Modules.Catalog.Domain.Products;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
@@ -166,7 +167,7 @@ internal static class CatalogChangeCapture
 
             foreach (var entity in list)
             {
-                if (entity is ProductCollection or OptionDescriptionTemplate)
+                if (entity is ProductCollection or OptionDescriptionTemplate or StoreMenuItem)
                 {
                     var (type, id) = names.Root(entity);
                     names._names[(type, id)] = names.Label(entity);
@@ -198,6 +199,7 @@ internal static class CatalogChangeCapture
             OptionGroupTemplate x => (nameof(OptionGroupTemplate), x.Id),
             OptionGroupTemplateOption x => (nameof(OptionGroupTemplate), x.TemplateId),
             OptionDescriptionTemplate x => (nameof(OptionDescriptionTemplate), x.Id),
+            StoreMenuItem x => (nameof(StoreMenuItem), x.Id),
             _ => throw new InvalidOperationException($"History does not know where {entity.GetType().Name} belongs."),
         };
 
@@ -221,6 +223,7 @@ internal static class CatalogChangeCapture
             OptionGroupTemplateOption x => x.Label,
             OptionDescriptionTemplate x => x.Name,
             SupplierProductMapping x => x.ExternalProductId,
+            StoreMenuItem x => x.LabelEn ?? x.LabelAr ?? x.Kind.ToString(),
             _ => string.Empty,
         };
 

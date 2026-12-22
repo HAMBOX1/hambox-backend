@@ -61,6 +61,8 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options,
     /// </summary>
     public DbSet<ProductInstructions> ProductInstructions => Set<ProductInstructions>();
 
+    public DbSet<HAMBOX.Modules.Catalog.Domain.Navigation.StoreMenuItem> StoreMenuItems => Set<HAMBOX.Modules.Catalog.Domain.Navigation.StoreMenuItem>();
+
     public DbSet<ProductPlan> ProductPlans => Set<ProductPlan>();
     public DbSet<ProductOptionGroup> ProductOptionGroups => Set<ProductOptionGroup>();
     public DbSet<ProductOption> ProductOptions => Set<ProductOption>();

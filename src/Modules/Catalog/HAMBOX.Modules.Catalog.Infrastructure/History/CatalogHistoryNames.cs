@@ -4,6 +4,7 @@ using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Collections;
 using HAMBOX.Modules.Catalog.Domain.Filters;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
+using HAMBOX.Modules.Catalog.Domain.Navigation;
 using HAMBOX.Modules.Catalog.Domain.Products;
 using HAMBOX.Modules.Catalog.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -44,6 +45,7 @@ internal sealed class CatalogHistoryNames
                     nameof(ProductOption) => db.ProductOptions.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, Name = x.Label }),
                     nameof(ProductOptionGroup) => db.ProductOptionGroups.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, Name = x.DisplayName }),
                     nameof(ProductPlan) => db.ProductPlans.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Name }),
+                    nameof(StoreMenuItem) => db.StoreMenuItems.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, Name = x.LabelEn ?? x.LabelAr ?? "" }),
                     nameof(FilterDefinition) => db.FilterDefinitions.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, Name = x.NameEn }),
                     nameof(FilterValue) => db.FilterValues.Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, Name = x.LabelEn }),
                     _ => null,

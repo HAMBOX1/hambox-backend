@@ -60,13 +60,14 @@ internal static class ProductEndpoints
             [FromQuery] bool storefront = false,
             [FromQuery] string? categoryIds = null,
             [FromQuery] bool inStockOnly = false,
-            [FromQuery] string? section = null) =>
+            [FromQuery] string? section = null,
+            [FromQuery] string? pinned = null) =>
         {
             pageNumber = pageNumber <= 0 ? 1 : pageNumber;
             pageSize = pageSize == -1 ? -1 : (pageSize <= 0 ? 10 : pageSize); // -1 is the "show all" sentinel, resolved server-side in GetProductsQueryHandler
             var query = new GetProductsQuery(
                 pageNumber, pageSize, searchTerm, status, categoryId, sortBy, ParseAttributeFilters(attributes), collectionId, pendingMergeOnly, favoritesOnly, minPrice, maxPrice,
-                storefront, ParseIds(categoryIds), inStockOnly, section);
+                storefront, ParseIds(categoryIds), inStockOnly, section, ParseKeys(pinned));
             var result = await sender.Send(query);
 
             if (result.IsSuccess)
@@ -108,10 +109,11 @@ internal static class ProductEndpoints
             [FromQuery] decimal? maxPrice,
             [FromQuery] bool? inStockOnly,
             [FromQuery] string? section,
+            [FromQuery] string? pinned,
             ISender sender) =>
         {
             var result = await sender.Send(new GetStorefrontFilterPanelQuery(new StorefrontSelection(
-                searchTerm, ParseIds(categoryIds), ParseAttributeFilters(attributes), minPrice, maxPrice, inStockOnly ?? false, section)));
+                searchTerm, ParseIds(categoryIds), ParseAttributeFilters(attributes), minPrice, maxPrice, inStockOnly ?? false, section, ParseKeys(pinned))));
             return result.IsSuccess ? TypedResults.Ok(result.Value) : TypedResults.BadRequest();
         })
         .WithName("GetStorefrontFilterPanel")
@@ -416,6 +418,9 @@ internal static class ProductEndpoints
     /// key to selected values, e.g. <c>{"platform":["pc","xbox"]}</c> — into a filter dictionary.
     /// </summary>
     /// <summary>Comma separated ids; anything that is not one is skipped.</summary>
+    private static string[] ParseKeys(string? keys) =>
+        (keys ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(20).ToArray();
+
     private static List<Guid> ParseIds(string? ids) =>
         (ids ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(id => Guid.TryParse(id, out var parsed) ? parsed : Guid.Empty)

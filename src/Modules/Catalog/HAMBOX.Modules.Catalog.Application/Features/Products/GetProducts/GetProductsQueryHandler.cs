@@ -63,7 +63,7 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
             var selection = new StorefrontSelection(
                 request.SearchTerm,
                 request.CategoryIds is { Count: > 0 } several ? several : request.CategoryId is { } one ? [one] : null,
-                request.AttributeFilters, request.MinPrice, request.MaxPrice, request.InStockOnly, request.Section);
+                request.AttributeFilters, request.MinPrice, request.MaxPrice, request.InStockOnly, request.Section, request.Pinned);
             storefront = await StorefrontFilterContext.CreateAsync(
                 _dbContext, selection,
                 (products, token) => PurchasableVariants.FindAsync(_dbContext, _inventoryEngine, _fulfillmentRouter, products, token),

@@ -425,7 +425,7 @@ internal sealed class CatalogRestorer(
                 // Created together, kept together: a product that has to stay keeps the variants and options it was created with.
                 if (item.Action == CatalogRestoreAction.Remove)
                 {
-                    foreach (var reference in CatalogHistoryModel.References.Where(r => r.Owned && r.Dependent == item.Type))
+                    foreach (var reference in CatalogHistoryModel.Binding.Where(r => r.Owned && r.Dependent == item.Type))
                     {
                         if (Read(item, reference.Property)?.GetValue<Guid>() is { } ownerId
                             && byKey.TryGetValue((reference.Principal, ownerId.ToString("D")), out var owner)
@@ -545,7 +545,7 @@ internal sealed class CatalogRestorer(
     /// <summary>What the record will point at once restored. A record coming back from deletion must find all of it still there.</summary>
     private IEnumerable<(Type Principal, Guid Id)> Belongings(Item item)
     {
-        foreach (var reference in CatalogHistoryModel.References.Where(r => r.Dependent == item.Type))
+        foreach (var reference in CatalogHistoryModel.Binding.Where(r => r.Dependent == item.Type))
         {
             var value = item.Target.TryGetPropertyValue(reference.Property, out var restored) ? restored
                 : item.Current is not null && item.Target.ContainsKey(nameof(ISoftDeletable.IsDeleted)) ? Read(item, reference.Property)
@@ -584,7 +584,7 @@ internal sealed class CatalogRestorer(
         List<Item> items, CancellationToken cancellationToken)
     {
         var result = new Dictionary<(Type, Guid), List<(HistoryReference, string, object, string)>>();
-        foreach (var reference in CatalogHistoryModel.References)
+        foreach (var reference in CatalogHistoryModel.Binding)
         {
             var ids = items.Where(i => i.Works && i.Type == reference.Principal && !WillLive(i)).Select(i => i.Id).ToList();
             foreach (var entity in await WhereAsync(reference.Dependent, reference.Property, ids.Cast<object>(), cancellationToken))

@@ -1,6 +1,7 @@
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Contracts;
 using HAMBOX.Modules.Catalog.Domain.Filters;
+using HAMBOX.Modules.Catalog.Domain.Products;
 using Microsoft.EntityFrameworkCore;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
@@ -138,26 +139,36 @@ internal static class StorefrontFilterPanel
         ICatalogDbContext db, StorefrontFilterContext context, CancellationToken cancellationToken)
     {
         var tree = await CategoryTree.LoadAsync(db, cancellationToken);
-        var here = await CountByCategoryAsync(await ProductOffers.ResolveAsync(db, new OfferFilter(), cancellationToken));
-        var left = context.Offers.IsOpen ? here : await CountByCategoryAsync(context.Offers.InEveryCategory());
-        return here.Keys.Select(id => new StorefrontCategoryCountDto(id, left.GetValueOrDefault(id))).ToList();
+        var all = context.InView(everyCategory: true);
+        var here = await CountByCategoryAsync(tree, await ProductOffers.ResolveAsync(db, new OfferFilter(), cancellationToken), all, cancellationToken);
+        var left = context.Offers.IsOpen ? here : await CountByCategoryAsync(tree, context.Offers.InEveryCategory(), all, cancellationToken);
 
-        async Task<Dictionary<Guid, int>> CountByCategoryAsync(ProductOffers offers)
-        {
-            var all = context.InView(everyCategory: true);
-            var products = offers.Apply(all);
-            var filed = products.Select(p => new { ProductId = p.Id, p.CategoryId })
-                .Union(products.SelectMany(p => p.AdditionalCategories.Select(c => new { ProductId = p.Id, c.CategoryId })));
-            var variants = offers.Variants().Where(v => all.Any(p => p.Id == v.ProductId));
-            var ownFiled = variants.Where(v => v.CategoryId != null).Select(v => new { v.ProductId, CategoryId = v.CategoryId!.Value })
-                .Union(variants.SelectMany(v => v.Categories.Select(c => new { v.ProductId, c.CategoryId })));
+        // An empty category the admin wants shown comes with those above it, or it would hang in the air.
+        var states = await db.Categories.AsNoTracking().Select(c => new { c.Id, c.IsActive, c.ShowWhenEmpty }).ToDictionaryAsync(c => c.Id, cancellationToken);
+        var shownEmpty = states.Values.Where(c => c.ShowWhenEmpty).Select(c => tree.Chain(c.Id))
+            .Where(chain => chain.All(id => states.TryGetValue(id, out var c) && c.IsActive))
+            .SelectMany(chain => chain);
+        return here.Keys.Union(shownEmpty).Select(id => new StorefrontCategoryCountDto(id, left.GetValueOrDefault(id))).ToList();
+    }
 
+    /// <summary>How many of <paramref name="all"/> answer <paramref name="offers"/> in each category, those below it included.</summary>
+    public static async Task<Dictionary<Guid, int>> CountByCategoryAsync(CategoryTree tree, ProductOffers offers, IQueryable<Product> all, CancellationToken cancellationToken) =>
+        (await FiledAsync(offers, all, cancellationToken))
             // A product counts once in each category above it, however many ways it gets there.
-            return (await filed.ToListAsync(cancellationToken)).Concat(await ownFiled.ToListAsync(cancellationToken))
-                .SelectMany(x => tree.Chain(x.CategoryId).Select(id => (Category: id, x.ProductId)))
-                .Distinct()
-                .GroupBy(x => x.Category)
-                .ToDictionary(g => g.Key, g => g.Count());
-        }
+            .SelectMany(x => tree.Chain(x.CategoryId).Select(id => (Category: id, x.ProductId)))
+            .Distinct()
+            .GroupBy(x => x.Category)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+    /// <summary>The categories each of these products is in, itself or through a variant that answers.</summary>
+    public static async Task<List<(Guid ProductId, Guid CategoryId)>> FiledAsync(ProductOffers offers, IQueryable<Product> all, CancellationToken cancellationToken)
+    {
+        var products = offers.Apply(all);
+        var filed = products.Select(p => new { ProductId = p.Id, p.CategoryId })
+            .Union(products.SelectMany(p => p.AdditionalCategories.Select(c => new { ProductId = p.Id, c.CategoryId })));
+        var variants = offers.Variants().Where(v => all.Any(p => p.Id == v.ProductId));
+        var ownFiled = variants.Where(v => v.CategoryId != null).Select(v => new { v.ProductId, CategoryId = v.CategoryId!.Value })
+            .Union(variants.SelectMany(v => v.Categories.Select(c => new { v.ProductId, c.CategoryId })));
+        return (await filed.ToListAsync(cancellationToken)).Concat(await ownFiled.ToListAsync(cancellationToken)).Select(x => (x.ProductId, x.CategoryId)).ToList();
     }
 }

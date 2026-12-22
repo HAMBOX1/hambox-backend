@@ -29,6 +29,7 @@ public static class CatalogEndpointExtensions
         app.MapProductEndpoints(apiVersionSet);
         app.MapProductImageEndpoints(apiVersionSet);
         app.MapCategoryFilterEndpoints(apiVersionSet);
+        app.MapStoreMenuEndpoints(apiVersionSet);
         app.MapFilterDefinitionEndpoints(apiVersionSet);
         app.MapFilterSheetEndpoints(apiVersionSet);
         app.MapProductInstructionsEndpoints(apiVersionSet);
