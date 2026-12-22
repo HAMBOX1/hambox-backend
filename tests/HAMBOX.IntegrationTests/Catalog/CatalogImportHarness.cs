@@ -56,12 +56,30 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         new PlainCodeProtector());
 
     /// <summary>The same save pipeline as the running site, history included.</summary>
-    internal CatalogDbContext NewContext(CatalogOperationContext? operation = null) => new(
+    internal CatalogDbContext NewContext(CatalogOperationContext? operation = null, Func<Task>? beforeSave = null) => new(
         new DbContextOptionsBuilder<CatalogDbContext>()
             .UseSqlServer(ConnectionString, o => o.MigrationsHistoryTable("__EFMigrationsHistory", "catalog").UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
             .AddInterceptors(CatalogInfrastructureExtensions.Interceptors(new Clock(), new Admin(), operation ?? new CatalogOperationContext()))
+            .AddInterceptors(new BeforeSave(beforeSave))
             .Options,
         new PlainCodeProtector());
+
+    /// <summary>Lets a test do something at the last moment before edited variants are saved.</summary>
+    private sealed class BeforeSave(Func<Task>? act) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        private Func<Task>? _act = act;
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant>().Any(e => e.State == EntityState.Modified) && Interlocked.Exchange(ref _act, null) is { } now)
+            {
+                await now();
+            }
+
+            return result;
+        }
+    }
 
     /// <summary>A Products workbook: each row maps a header to its cell. A header no row uses is not written at all.</summary>
     public static byte[] ProductSheet(params Dictionary<string, string>[] rows) => Sheet("Products", rows);
@@ -181,7 +199,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
     }
 
     /// <summary>A confirmed bulk edit as the background worker runs it, <paramref name="times"/> times over.</summary>
-    public async Task<CatalogBulkEditRun> RunBulkEditAsync(BulkEditRequest request, string? fingerprint = null, int times = 1)
+    public async Task<CatalogBulkEditRun> RunBulkEditAsync(BulkEditRequest request, string? fingerprint = null, int times = 1, Func<Task>? beforeSave = null)
     {
         fingerprint ??= (await PreviewBulkEditAsync(request)).Fingerprint;
         var run = CatalogBulkEditRun.Create(new StoredBulkEdit(request, fingerprint).Write(), "admin-1", "Test Admin", DateTimeOffset.UtcNow);
@@ -194,7 +212,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         for (var i = 0; i < times; i++)
         {
             var operation = new CatalogOperationContext();
-            await using var work = NewContext(operation);
+            await using var work = NewContext(operation, beforeSave);
             await new HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs.BulkEditJobHandler(
                     null!, work, new CatalogBulkEditor(work, operation, new Permissions(true), RealClock), operation, RealClock,
                     Microsoft.Extensions.Logging.Abstractions.NullLogger<HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs.BulkEditJobHandler>.Instance)

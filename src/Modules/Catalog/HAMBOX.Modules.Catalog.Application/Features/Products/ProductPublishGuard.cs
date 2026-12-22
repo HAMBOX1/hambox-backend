@@ -19,13 +19,15 @@ public static class ProductPublishGuard
     public static async Task<Result> CheckAsync(ICatalogDbContext db, Product product, CancellationToken cancellationToken)
     {
         // Publishing activates the product's variants, so any non-archived variant makes it sellable.
-        var variantPrices = await db.ProductVariants
+        var variants = await db.ProductVariants
             .AsNoTracking()
             .Where(v => v.ProductId == product.Id && !v.IsDeleted && v.Status != ProductVariantStatus.Archived)
-            .Select(v => v.PriceOverride)
             .ToListAsync(cancellationToken);
 
-        return Check(product, variantPrices);
+        var result = Check(product, variants.Select(v => v.PriceOverride));
+        return result.IsSuccess && variants.Find(v => v.Status == ProductVariantStatus.Active && !CatalogLifecycle.HasPrice(v, product)) is { } free
+            ? Result.Failure(CatalogErrors.ProductNotPublishableFreeVariant(free.Sku))
+            : result;
     }
 
     /// <summary>The same rule for a caller that already has the prices of the product's non-archived variants.</summary>

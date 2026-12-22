@@ -19,7 +19,7 @@ nothing here is deployed until it says so.
 | 2 | Move variants to a new or existing parent through Excel, keeping codes, prices, instructions, supplier links and carts | Done |
 | 2 | A name typed on a Variant row is ignored without a warning until variants have their own names | Open |
 | 2 | Variant's own names, categories, filters; inheritance; Detach / Attach / Split / Consolidate | Not started |
-| 4 | Bulk Edit for Products and Variants with preview | Mostly done, not deployed. See CATALOG_BULK_EDIT.md. Missing: fields variants have no storage for (own names, categories, filters, images, limits), options, images, supplier links |
+| 4 | Bulk Edit for Products and Variants with preview | Mostly done, not deployed. See CATALOG_BULK_EDIT.md. Missing: fields variants have no storage for (own names, categories, filters, images, limits), options, images, supplier links, promotions, inherit for categories and filters, restoring an archived variant as a draft |
 | 4 | Change History, Import History, undo and restore | Mostly done, deployed 2026-12-22. See CATALOG_CHANGE_HISTORY.md. Missing: supplier links edited by hand, navigation (no stored settings yet), a history link on the filter and internal category pages, comparing the previous and current workbook |
 | 3 | Warn when a sheet has a column that is not used (a price column in the Products sheet is ignored; prices go in the Pricing sheet) | Done for the client's sheets, not deployed |
 | 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Partly: import keeps blanks and applies order |

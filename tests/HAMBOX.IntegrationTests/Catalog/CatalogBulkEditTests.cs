@@ -323,6 +323,87 @@ public sealed class CatalogBulkEditTests(CatalogImportHarness harness, ITestOutp
         Assert.Equal((ProductStatus.Active, ProductVariantStatus.Active, ProductVariantStatus.Draft), (product.Status, own.Status, follows.Status));
     }
 
+    /// <summary>A live product at zero whose live variants have a price of 10 ("own") and none, but a supplier ("follows").</summary>
+    private async Task<Seeded> SeedZeroPricedAsync(ProductStatus status = ProductStatus.Active, bool supplier = true)
+    {
+        var seed = await SeedAsync(ProductStatus.Draft, price: 0m);
+        await using var db = harness.NewContext();
+        var follows = await db.ProductVariants.SingleAsync(v => v.Id == seed.FollowsId);
+        follows.SetFulfillmentMode(supplier ? FulfillmentMode.SupplierOnly : FulfillmentMode.ManualOnly);
+        follows.Activate();
+        (await db.ProductVariants.SingleAsync(v => v.Id == seed.OwnId)).Activate();
+        if (status == ProductStatus.Active)
+        {
+            (await db.Products.SingleAsync(p => p.Id == seed.ProductId)).Activate();
+        }
+
+        await db.SaveChangesAsync();
+        return seed;
+    }
+
+    [Fact]
+    public async Task ALiveVariant_CantGiveUpItsPrice_ForAProductThatHasNone()
+    {
+        var seed = await SeedZeroPricedAsync();
+        var plan = await harness.PreviewBulkEditAsync(Edit(seed, BulkEditScope.Variants, new BulkEditChange("price", BulkEditAction.Inherit)));
+        Assert.Equal((BulkEditRowState.Blocked, "NeedsPrice"), (plan.Rows.Single(r => r.Id == seed.OwnId).State, plan.Rows.Single(r => r.Id == seed.OwnId).Notes.Single().Code));
+        Assert.Equal(BulkEditRowState.Unchanged, plan.Rows.Single(r => r.Id == seed.FollowsId).State);
+    }
+
+    [Fact]
+    public async Task ALiveVariantWithoutAPrice_CantLeaveItsSupplier()
+    {
+        var seed = await SeedZeroPricedAsync();
+        var plan = await harness.PreviewBulkEditAsync(Edit(seed, BulkEditScope.Variants, new BulkEditChange("fulfillment", BulkEditAction.Set, Text: "ManualOnly")));
+        Assert.Equal((BulkEditRowState.Blocked, "NeedsPrice"), (plan.Rows.Single(r => r.Id == seed.FollowsId).State, plan.Rows.Single(r => r.Id == seed.FollowsId).Notes.Single().Code));
+    }
+
+    [Theory]
+    [InlineData(BulkEditScope.Products)]
+    [InlineData(BulkEditScope.Both)]
+    public async Task AProduct_CantGoLive_WithAVariantThatIsSwitchedOnWithoutAPrice(BulkEditScope scope)
+    {
+        var seed = await SeedZeroPricedAsync(ProductStatus.Draft, supplier: false);
+        var row = (await harness.PreviewBulkEditAsync(Edit(seed, scope, new BulkEditChange("status", BulkEditAction.Activate)))).Rows.Single(r => r.Id == seed.ProductId);
+        Assert.Equal((BulkEditRowState.Blocked, "LiveVariantNeedsPrice"), (row.State, row.Notes.Single().Code));
+    }
+
+    [Fact]
+    public async Task AVariantThatAlreadyHadNoPrice_StillTakesOtherEdits()
+    {
+        var seed = await SeedZeroPricedAsync(supplier: false);
+        await Completed(harness.RunBulkEditAsync(Edit(seed, BulkEditScope.Variants, new BulkEditChange("sortOrder", BulkEditAction.Set, 9m))));
+        Assert.Equal(9, (await ReadAsync(seed)).Follows.SortOrder);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APriceSomeoneTypesDuringTheRun_IsNotOverwritten(bool onVariant)
+    {
+        var seed = await SeedAsync();
+        var typed = false;
+        await Completed(harness.RunBulkEditAsync(Edit(seed, BulkEditScope.Both, new BulkEditChange("price", BulkEditAction.IncreasePercent, 10m)), beforeSave: async () =>
+        {
+            await using var other = harness.NewContext();
+            await other.Database.OpenConnectionAsync();
+            await other.Database.ExecuteSqlRawAsync("SET LOCK_TIMEOUT 500");
+            try
+            {
+                typed = await (onVariant
+                    ? other.Database.ExecuteSqlAsync($"UPDATE catalog.ProductVariants SET PriceOverride = 99 WHERE Id = {seed.OwnId}")
+                    : other.Database.ExecuteSqlAsync($"UPDATE catalog.Products SET Price = 99 WHERE Id = {seed.ProductId}")) > 0;
+            }
+            catch (Microsoft.Data.SqlClient.SqlException e) when (e.Number == 1222)
+            {
+                // It has to wait for the bulk edit, so it lands after it instead of under it.
+            }
+        }));
+        Assert.False(typed, "The other admin's price was saved and then overwritten.");
+        var (product, own, _) = await ReadAsync(seed);
+        Assert.Equal((22m, 11m), (product.Price, own.PriceOverride));
+    }
+
     [Fact]
     public async Task ArchivedRecords_AreLeftAlone_UnlessAskedFor()
     {

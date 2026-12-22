@@ -245,6 +245,7 @@ internal sealed class CatalogBulkEditor(
         var variants = new List<ProductVariant>();
         foreach (var ids in parents.Chunk(1000))
         {
+            await HoldAsync(ids, cancellationToken);
             var query = db.Products.Where(p => ids.Contains(p.Id));
             if (fields.Contains(BulkEditFields.Category) || fields.Contains(BulkEditFields.AdditionalCategories))
             {
@@ -281,6 +282,30 @@ internal sealed class CatalogBulkEditor(
 
         await LoadChoicesAsync(request, work, cancellationToken);
         return work;
+    }
+
+    /// <summary>
+    /// During a run nobody else can change these records until it is saved, so what is compared with the preview is what gets
+    /// edited. Customers can still read them. A preview holds nothing.
+    /// </summary>
+    private async Task HoldAsync(Guid[] productIds, CancellationToken cancellationToken)
+    {
+        if (db.Database.CurrentTransaction is null)
+        {
+            return;
+        }
+
+        var ids = JsonSerializer.Serialize(productIds);
+
+        // By the clustered key: a lock on another index would not stop a write to the row itself.
+        await db.Database.SqlQuery<Guid>($"""
+            SELECT Id AS Value FROM catalog.Products WITH (UPDLOCK, FORCESEEK(1(Id)))
+            WHERE Id IN (SELECT CAST(value AS uniqueidentifier) FROM OPENJSON({ids}))
+            """).ToListAsync(cancellationToken);
+        await db.Database.SqlQuery<Guid>($"""
+            SELECT Id AS Value FROM catalog.ProductVariants WITH (UPDLOCK, FORCESEEK(1(Id)))
+            WHERE Id IN (SELECT v.Id FROM catalog.ProductVariants v WHERE v.ProductId IN (SELECT CAST(value AS uniqueidentifier) FROM OPENJSON({ids})))
+            """).ToListAsync(cancellationToken);
     }
 
     /// <summary>Checks that every category, internal category and filter value named in the request exists.</summary>
@@ -366,6 +391,36 @@ internal sealed class CatalogBulkEditor(
         if (status is not null)
         {
             await ChangeStatusAsync(status, request.Changes.Count == 1, work, cancellationToken);
+        }
+
+        CheckNothingSellsForFree(work);
+    }
+
+    /// <summary>
+    /// However the edit got there (a price given up, a supplier taken away, a product published), it may not leave a live variant
+    /// without a price. One that was already like that doesn't stop other edits.
+    /// </summary>
+    private void CheckNothingSellsForFree(Work work)
+    {
+        var targets = work.Targets.ToDictionary(t => t.Id);
+        foreach (var product in work.Products.Values.Where(p => p.Status == ProductStatus.Active))
+        {
+            var wasLive = db.Entry(product).Property(p => p.Status).OriginalValue == ProductStatus.Active;
+            foreach (var variant in work.Variants[product.Id].Where(v => v.Status == ProductVariantStatus.Active && !CatalogLifecycle.HasPrice(v, product)))
+            {
+                var before = db.Entry(variant);
+                var touched = before.Property(v => v.Status).OriginalValue != ProductVariantStatus.Active
+                    || before.Property(v => v.PriceOverride).OriginalValue != variant.PriceOverride
+                    || before.Property(v => v.FulfillmentMode).OriginalValue != variant.FulfillmentMode;
+                if (touched && targets.TryGetValue(variant.Id, out var edited))
+                {
+                    edited.Block("NeedsPrice", "It has no price, so it can't be sold.");
+                }
+                else if ((!wasLive || product.Price != work.OldProductPrices[product.Id]) && targets.TryGetValue(product.Id, out var parent))
+                {
+                    parent.Block("LiveVariantNeedsPrice", $"Its variant {variant.Sku} is switched on but has no price, so it would sell for nothing.", variant.Sku);
+                }
+            }
         }
     }
 

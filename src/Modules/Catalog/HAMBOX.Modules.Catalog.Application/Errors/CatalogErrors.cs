@@ -405,6 +405,9 @@ public static class CatalogErrors
 
     public static readonly Error BulkEditNotPermitted = new("BulkEdit.NotPermitted", "You don't have permission to change one of these fields.");
 
+    public static Error ProductNotPublishableFreeVariant(string sku) => new(
+        "Catalog.ProductNotPublishableFreeVariant", $"The variant {sku} is switched on but has no price, so it would sell for nothing. Give it a price or switch it off first.");
+
     public static readonly Error VariantNeedsPrice = new("Inventory.VariantNeedsPrice", "This variant has no price, so it can't be put on sale.");
 
     public static readonly Error PackageJobNotFound = new(

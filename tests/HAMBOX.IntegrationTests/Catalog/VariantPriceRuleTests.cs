@@ -54,6 +54,17 @@ public sealed class VariantPriceRuleTests(CatalogImportHarness harness) : IClass
     }
 
     [Fact]
+    public async Task PublishingAProduct_IsRefused_WhenAVariantIsSwitchedOnWithoutAPrice()
+    {
+        var seed = await SeedAsync();
+        await using var db = harness.NewContext();
+        (await db.ProductVariants.SingleAsync(v => v.Id == seed.Free)).Activate();
+        await db.SaveChangesAsync();
+        var result = await new PublishProductCommandHandler(db).Handle(new PublishProductCommand(seed.Product), CancellationToken.None);
+        Assert.Equal(CatalogErrors.ProductNotPublishableFreeVariant("x").Code, result.IsFailure ? result.Error.Code : "published");
+    }
+
+    [Fact]
     public async Task ActivatingAllVariants_SkipsTheOneWithoutAPrice()
     {
         var seed = await SeedAsync();
