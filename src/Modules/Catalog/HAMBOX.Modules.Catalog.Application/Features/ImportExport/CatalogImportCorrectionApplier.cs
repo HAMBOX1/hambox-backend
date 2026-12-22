@@ -141,6 +141,24 @@ public static class CatalogImportCorrectionApplier
                     variants = variants.Select(r => r with { SelectedOptionValues = ReplaceInList(r.SelectedOptionValues, correction) }).ToList();
                     break;
 
+                case ("Variant", "CategorySlug"):
+                    variants = variants.Select(r => Matches(r.Content?.CategorySlug, correction)
+                        ? r with { Content = r.Content! with { CategorySlug = correction.ToValue } } : r).ToList();
+                    categories = EnsureCategoryCreated(categories, correction);
+                    break;
+
+                case ("Variant", "AdditionalCategorySlugs"):
+                    variants = variants.Select(r => r.Content?.AdditionalCategorySlugs is { } own
+                        ? r with { Content = r.Content with { AdditionalCategorySlugs = ReplaceInList(own, correction) } } : r).ToList();
+                    categories = EnsureCategoryCreated(categories, correction);
+                    break;
+
+                case ("Variant", "CollectionNames"):
+                    variants = variants.Select(r => r.Content?.CollectionNames is { } own
+                        ? r with { Content = r.Content with { CollectionNames = ReplaceInList(own, correction) } } : r).ToList();
+                    collections = EnsureCollectionCreated(collections, correction);
+                    break;
+
                 case ("Variant", "Sku"):
                     variants = variants.Select(r => Matches(r.Sku, correction)
                         ? r with { Sku = correction.ToValue } : r).ToList();

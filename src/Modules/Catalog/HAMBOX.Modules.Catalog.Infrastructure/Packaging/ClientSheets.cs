@@ -231,15 +231,25 @@ internal static class ClientSheets
                 chosen.Select(c => new KeyValuePair<string, string>(c.Group, c.Value)).ToList(),
                 List(Get(r, "ClearFields")),
                 CatalogImportParser.UnknownOperation(Get(r, "Operation")),
-                ParentOnlyColumns.Where(c => Get(r, c).Length > 0).ToList()));
+                new ParsedVariantContent(
+                    CatalogImportParser.NullIfEmpty(Get(r, "NameEN")),
+                    CatalogImportParser.NullIfEmpty(Get(r, "NameAR")),
+                    CatalogImportParser.NullIfEmpty(Get(r, "DescriptionEN")),
+                    CatalogImportParser.NullIfEmpty(Get(r, "DescriptionAR")),
+                    CatalogImportParser.NullIfEmpty(Get(r, "AdditionalDescriptionAR")),
+                    CatalogImportParser.NullIfEmpty(Get(r, "PrimaryCategory")),
+                    OwnList(Get(r, "AdditionalCategories")),
+                    OwnList(Get(r, "InternalCategories")),
+                    CatalogImportParser.NullIfEmpty(Get(r, "MainImageRef")),
+                    List(Get(r, "OwnFields")))));
         }
 
         return (products, groups, options, variants);
     }
 
-    /// <summary>Columns of the shared sheet a variant has no field for: a filled cell is reported, not silently dropped.</summary>
-    private static readonly string[] ParentOnlyColumns =
-        ["DescriptionEN", "DescriptionAR", "AdditionalDescriptionAR", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef"];
+    /// <summary>A variant's own list: blank leaves it as it is, and "(none)" empties it.</summary>
+    private static List<string>? OwnList(string value) =>
+        value.Length == 0 ? null : value.Equals(ParsedVariantContent.None, StringComparison.OrdinalIgnoreCase) ? [] : List(value);
 
     private sealed record GroupRule(string DisplayName, bool IsRequired, string? ParentKey);
 

@@ -15,7 +15,8 @@ public static partial class CatalogImportMatcher
     private static readonly string[] ProductClearFields =
         ["Description", "AdditionalDescription", "AdditionalCategories", "InternalCategories"];
 
-    private static readonly string[] VariantClearFields = ["Description", "AdditionalDescription", "VariantOptions"];
+    private static readonly string[] VariantClearFields =
+        ["Name", "Description", "AdditionalDescription", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "VariantOptions"];
 
     private sealed record ExistingProduct(
         Guid Id, string NameEn, string NameAr, string DescriptionEn, string DescriptionAr,
@@ -29,7 +30,10 @@ public static partial class CatalogImportMatcher
 
     private sealed record ExistingVariant(
         Guid Id, string Sku, decimal? PriceOverride, decimal? ComparePrice, ProductVariantStatus Status, int LowStockThreshold,
-        Guid ProductId, int SortOrder, string? DescriptionHtml, List<Guid> OptionIds);
+        Guid ProductId, int SortOrder, string? DescriptionHtml, List<Guid> OptionIds)
+    {
+        public ExistingContent Content { get; init; } = ExistingContent.Empty;
+    }
 
     /// <summary>The products already in the database, and how a sheet's row or reference finds one.</summary>
     private sealed class ProductIndex
@@ -126,6 +130,7 @@ public static partial class CatalogImportMatcher
                 v.Id, v.Sku, v.PriceOverride, v.ComparePrice, v.Status, v.LowStockThreshold, v.ProductId, v.SortOrder, v.DescriptionHtml,
                 v.SelectedOptions.Select(o => o.OptionId).ToList()))
             .ToListAsync(cancellationToken);
+        existingVariants = await WithContentAsync(existingVariants, scope, cancellationToken);
         var variantBySku = existingVariants
             .GroupBy(v => v.Sku, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -645,6 +650,33 @@ public static partial class CatalogImportMatcher
         return changes;
     }
 
+    /// <summary>"Description" names the variant's own description; for a variant without one it still means the text shown with its option, as it always has.</summary>
+    public static bool ClearsOptionText(ParsedVariantRow row, string? ownDescription) =>
+        CatalogImportText.Names(row.ClearFields, "AdditionalDescription") || (ownDescription is null && CatalogImportText.Names(row.ClearFields, "Description"));
+
+    /// <summary>Adds what each variant says about itself. Few do, so only those are read.</summary>
+    private static async Task<List<ExistingVariant>> WithContentAsync(List<ExistingVariant> variants, PlanScope scope, CancellationToken cancellationToken)
+    {
+        var own = await scope.Db.ProductVariants.AsNoTracking()
+            .Where(v => v.NameEn != null || v.NameAr != null || v.DescriptionEn != null || v.DescriptionAr != null || v.AdditionalDescriptionAr != null
+                || v.ImageUrl != null || v.CategoryId != null || v.HasOwnCategories || v.HasOwnCollections)
+            .Select(v => new
+            {
+                v.Id, v.NameEn, v.NameAr, v.DescriptionEn, v.DescriptionAr, v.AdditionalDescriptionAr, v.ImageUrl, v.CategoryId, v.HasOwnCategories, v.HasOwnCollections,
+                Categories = v.Categories.Select(c => c.CategoryId).ToList(),
+                Collections = v.Collections.Select(c => c.CollectionId).ToList(),
+            })
+            .ToDictionaryAsync(v => v.Id, cancellationToken);
+        return own.Count == 0 ? variants : variants.Select(v => !own.TryGetValue(v.Id, out var o) ? v : v with
+        {
+            Content = new(
+                o.NameEn, o.NameAr, o.DescriptionEn, o.DescriptionAr, o.AdditionalDescriptionAr, o.ImageUrl,
+                o.CategoryId is { } category ? scope.CategorySlugById.GetValueOrDefault(category, category.ToString()) : null,
+                o.HasOwnCategories ? o.Categories.Select(id => scope.CategorySlugById.GetValueOrDefault(id, id.ToString())).ToList() : null,
+                o.HasOwnCollections ? o.Collections.Select(id => scope.CollectionNameById.GetValueOrDefault(id, id.ToString())).ToList() : null),
+        }).ToList();
+    }
+
     private static List<CatalogImportPlanRow<ParsedVariantRow>> PlanVariantRows(
         IReadOnlyList<ParsedVariantRow> rows,
         PlanScope scope,
@@ -666,6 +698,7 @@ public static partial class CatalogImportMatcher
         var leaving = new HashSet<Guid>();
         var membershipLinks = 0;
         var staysDraft = 0;
+        var unsavedNames = 0;
 
         foreach (var original in rows)
         {
@@ -750,6 +783,10 @@ public static partial class CatalogImportMatcher
             }
 
             UnknownClearFields(errors, row.ClearFields, VariantClearFields);
+            if (row.Content is { } stated)
+            {
+                CheckVariantContent(stated, scope, errors, issues);
+            }
 
             if (row.Operation == CatalogImportOperation.Create && existing is not null)
             {
@@ -807,6 +844,7 @@ public static partial class CatalogImportMatcher
             }
 
             // ---------- status ----------
+            var product = Guid.TryParse(target, out var knownProduct) ? index.ById.GetValueOrDefault(knownProduct) : null;
             var fileProduct = row.ProductImportKey is { Length: > 0 } reference && fileProducts.TryGetValue(reference.Trim(), out var inFile) ? inFile.Row : null;
             var targetPrice = fileProduct?.Price ?? (Guid.TryParse(target, out var targetId) ? index.ById.GetValueOrDefault(targetId)?.Price : null);
             var ownPrice = row.PriceOverride ?? existing?.PriceOverride
@@ -849,6 +887,17 @@ public static partial class CatalogImportMatcher
                 combinations.Add((result.Count, target!, Combination(final), optionsChanged));
             }
 
+            var contentChanges = new List<CatalogImportChange>();
+            if (row.Content is { } content && NameIsLost(content, [fileProduct?.NameEn, product?.NameEn], (row.SelectedOptionPairs ?? []).Select(p => p.Value).ToList()))
+            {
+                unsavedNames++;
+            }
+
+            row = row with
+            {
+                Content = ContentChanges(
+                    row.Content ?? new(), existing is null ? null : row.ClearFields, existing?.Content ?? ExistingContent.Empty, Inherited(fileProduct, product, scope), contentChanges),
+            };
             if (existing is null)
             {
                 result.Add(new(row, CatalogImportRowStatus.New, found?.Id, [], issues));
@@ -882,7 +931,8 @@ public static partial class CatalogImportMatcher
                 changes.Add(new("Description", existing.DescriptionHtml, description));
             }
 
-            if (CatalogImportText.Names(row.ClearFields, "Description", "AdditionalDescription") && existing.DescriptionHtml is not null)
+            changes.AddRange(contentChanges);
+            if (ClearsOptionText(row, existing.Content.DescriptionEn ?? existing.Content.DescriptionAr) && existing.DescriptionHtml is not null)
             {
                 changes.Add(new("Description", existing.DescriptionHtml, null));
             }
@@ -933,11 +983,10 @@ public static partial class CatalogImportMatcher
             scope.Warnings.Add($"{staysDraft} new variant(s) ask to be Active but have no price yet, so they are created as Draft.");
         }
 
-        var ignored = rows.Where(r => r.IgnoredFields is { Count: > 0 }).ToList();
-        if (ignored.Count > 0)
+        if (unsavedNames > 0)
         {
             scope.Warnings.Add(
-                $"{ignored.Count} variant row(s) fill columns that only apply to the parent and are not saved: {string.Join(", ", ignored.SelectMany(r => r.IgnoredFields!).Distinct())}.");
+                $"{unsavedNames} variant row(s) have a NameEN that is not the name built from their options; it is not saved. To give a variant a name of its own, write NameEN (or NameAR) in its OwnFields column.");
         }
 
         return result;

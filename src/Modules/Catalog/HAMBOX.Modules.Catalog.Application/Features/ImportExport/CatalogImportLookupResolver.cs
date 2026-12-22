@@ -111,7 +111,18 @@ public static class CatalogImportLookupResolver
             })
             .ToList();
 
-        return package with { Categories = [.. categories, .. created], Products = products };
+        var variants = package.Variants
+            .Select(v => v.Content is not { } content || (content.CategorySlug is null && content.AdditionalCategorySlugs is null) ? v : v with
+            {
+                Content = content with
+                {
+                    CategorySlug = content.CategorySlug is { } own ? ResolvePath(own) : null,
+                    AdditionalCategorySlugs = content.AdditionalCategorySlugs?.Select(ResolvePath).ToList(),
+                },
+            })
+            .ToList();
+
+        return package with { Categories = [.. categories, .. created], Products = products, Variants = variants };
     }
 
     private sealed class PathKeyComparer : IEqualityComparer<(string Parent, string Name)>

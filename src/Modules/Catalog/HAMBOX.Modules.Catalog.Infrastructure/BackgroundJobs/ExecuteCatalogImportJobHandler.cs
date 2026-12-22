@@ -467,7 +467,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
             job.ReportProgress(60);
             await context.ReportProgressAsync(60, cancellationToken);
-            await ApplyVariantsAsync(plan.Variants, skuStrategy, job.CreatedBy, ProductId, catalogOptions, skuToVariantId, takenSkus, summary, cancellationToken);
+            await ApplyVariantsAsync(plan.Variants, skuStrategy, job.CreatedBy, ProductId, catalogOptions, skuToVariantId, takenSkus, slugToId, collectionNameToId, summary, cancellationToken);
             await catalogDb.SaveChangesAsync(cancellationToken);
         }
 
@@ -854,6 +854,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
         ImportOptionBook book,
         Dictionary<string, Guid> skuToVariantId,
         HashSet<string> takenSkus,
+        IReadOnlyDictionary<string, Guid> categories,
+        IReadOnlyDictionary<string, Guid> collections,
         ImportRunSummary summary,
         CancellationToken cancellationToken)
     {
@@ -865,7 +867,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
             status is CatalogImportRowStatus.Updated or CatalogImportRowStatus.Move or CatalogImportRowStatus.Replace;
 
         var updating = rows.Where(r => Writes(r.Status) && r.ExistingId is not null).Select(r => r.ExistingId!.Value).ToList();
-        var loaded = await catalogDb.ProductVariants.Include(v => v.SelectedOptions).Where(v => updating.Contains(v.Id)).ToDictionaryAsync(v => v.Id, cancellationToken);
+        var loaded = await catalogDb.ProductVariants.AsSplitQuery().Include(v => v.SelectedOptions).Include(v => v.Categories).Include(v => v.Collections).Where(v => updating.Contains(v.Id)).ToDictionaryAsync(v => v.Id, cancellationToken);
         var oldParents = loaded.Values.Select(v => v.ProductId).Distinct().ToList();
         var basePrices = await catalogDb.Products.IgnoreQueryFilters().AsNoTracking()
             .Where(p => oldParents.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Price, cancellationToken);
@@ -939,7 +941,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     variant.Sku, variant.PlanId, row.PriceOverride ?? variant.PriceOverride, row.ComparePrice ?? variant.ComparePrice,
                     row.SortOrder ?? variant.SortOrder, variant.Status, variant.IsVisible, variant.MembershipPlanId,
                     row.LowStockThreshold ?? variant.LowStockThreshold, variant.CostPrice, variant.MemberPrice);
-                if (CatalogImportText.Names(row.ClearFields, "Description", "AdditionalDescription"))
+                if (CatalogImportMatcher.ClearsOptionText(row, variant.DescriptionEn ?? variant.DescriptionAr))
                 {
                     variant.SetDescription(null, false);
                 }
@@ -948,6 +950,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     variant.SetDescription(CatalogImportText.ToHtml(row.Description), variant.ShowDescriptionInline);
                 }
 
+                ApplyContent(variant, row, categories, collections);
                 ApplyRequestedVariantStatus(variant, row.Status);
                 if (planRow.Status == CatalogImportRowStatus.Updated)
                 {
@@ -980,6 +983,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 created.SetDescription(CatalogImportText.ToHtml(row.Description), false);
             }
 
+            ApplyContent(created, row, categories, collections);
             ApplyRequestedVariantStatus(created, row.Status);
             catalogDb.ProductVariants.Add(created);
             if (!string.IsNullOrWhiteSpace(row.Sku))
@@ -988,6 +992,78 @@ internal sealed class ExecuteCatalogImportJobHandler(
             }
 
             summary.Created++;
+        }
+    }
+
+    /// <summary>The plan has already dropped every value that changes nothing, so what is left is set.</summary>
+    private static void ApplyContent(ProductVariant variant, ParsedVariantRow row, IReadOnlyDictionary<string, Guid> categories, IReadOnlyDictionary<string, Guid> collections)
+    {
+        bool Clears(string field) => CatalogImportText.Names(row.ClearFields, field);
+        if (Clears("Name"))
+        {
+            variant.SetNames(null, null);
+        }
+
+        if (Clears("Description"))
+        {
+            variant.SetDescriptions(null, null);
+        }
+
+        if (Clears("AdditionalDescription"))
+        {
+            variant.SetAdditionalDescriptionAr(null);
+        }
+
+        if (Clears("PrimaryCategory"))
+        {
+            variant.SetCategory(null);
+        }
+
+        if (Clears("AdditionalCategories"))
+        {
+            variant.SetCategories(null);
+        }
+
+        if (Clears("InternalCategories"))
+        {
+            variant.SetCollections(null);
+        }
+
+        if (Clears("MainImageRef"))
+        {
+            variant.SetImage(null);
+        }
+
+        if (row.Content is not { } content)
+        {
+            return;
+        }
+
+        variant.SetNames(content.NameEn ?? variant.NameEn, content.NameAr ?? variant.NameAr);
+        variant.SetDescriptions(content.DescriptionEn ?? variant.DescriptionEn, content.DescriptionAr ?? variant.DescriptionAr);
+        if (content.AdditionalDescriptionAr is { } text)
+        {
+            variant.SetAdditionalDescriptionAr(CatalogImportText.ToHtml(text));
+        }
+
+        if (content.CategorySlug is { } category)
+        {
+            variant.SetCategory(categories[category]);
+        }
+
+        if (content.AdditionalCategorySlugs is { } additional)
+        {
+            variant.SetCategories(additional.Select(slug => categories[slug]));
+        }
+
+        if (content.CollectionNames is { } names)
+        {
+            variant.SetCollections(names.Select(name => collections[name]));
+        }
+
+        if (content.ImageUrl is { } picture)
+        {
+            variant.SetImage(picture);
         }
     }
 
