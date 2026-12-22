@@ -93,7 +93,7 @@ public static partial class CatalogImportMatcher
         IReadOnlyDictionary<Guid, string> CategorySlugById,
         IReadOnlyDictionary<Guid, string> CollectionNameById,
         Func<string, string?> CategoryProblem,
-        Func<string, bool> CollectionExists,
+        Func<string, string?> CollectionProblem,
         CatalogSkuStrategy SkuStrategy,
         CatalogImportMode Mode,
         List<string> Warnings,
@@ -498,9 +498,9 @@ public static partial class CatalogImportMatcher
 
             foreach (var name in row.CollectionNames ?? [])
             {
-                if (!scope.CollectionExists(name))
+                if (scope.CollectionProblem(name) is { } collectionProblem)
                 {
-                    errors.Add($"Collection '{name}' was not found.");
+                    errors.Add(collectionProblem);
                     issues.Add(new("CollectionNames", name, "UnknownCollection"));
                 }
             }

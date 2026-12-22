@@ -42,6 +42,15 @@ internal sealed class ExportCatalogJobHandler(
                 ? payload.PackagePassword
                 : secretProtector.Unprotect(payload.PackagePassword);
 
+            if (payload.EntityType is CatalogImportEntityType.Categories or CatalogImportEntityType.Collections)
+            {
+                var (rows, sheet) = await BuildSheetAsync(payload, cancellationToken);
+                await SaveFileAsync(
+                    job, context, ClientSheetsWriter.Sheet(payload.EntityType, sheet), $"{SheetFileName(payload.EntityType)}-{DateTime.UtcNow:yyyyMMddHHmmss}.xlsx",
+                    XlsxContentType, rows, cancellationToken);
+                return;
+            }
+
             var package = await BuildPackageAsync(payload, cancellationToken);
             await ReportProgress(job, context, 40, cancellationToken);
 
@@ -73,7 +82,7 @@ internal sealed class ExportCatalogJobHandler(
                 case CatalogPackageFormat.Xlsx:
                     fileBytes = BuildCatalogXlsx(package);
                     fileName = $"catalog-export-{DateTime.UtcNow:yyyyMMddHHmmss}.xlsx";
-                    contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                    contentType = XlsxContentType;
                     break;
 
                 default:
@@ -83,15 +92,7 @@ internal sealed class ExportCatalogJobHandler(
                     break;
             }
 
-            await ReportProgress(job, context, 80, cancellationToken);
-
-            using var saveStream = new MemoryStream(fileBytes);
-            var stored = await fileStorage.SaveAsync(saveStream, fileName, contentType, "catalog-exports", cancellationToken);
-
-            var summary = new CatalogPackageSummary(package.Products.Count, 0, 0, 0, []);
-            job.MarkCompleted(stored.StorageKey, stored.FileName, JsonSerializer.Serialize(summary));
-            await catalogDb.SaveChangesAsync(cancellationToken);
-            await context.ReportProgressAsync(100, cancellationToken);
+            await SaveFileAsync(job, context, fileBytes, fileName, contentType, package.Products.Count, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -100,6 +101,90 @@ internal sealed class ExportCatalogJobHandler(
             throw;
         }
     }
+
+    private const string XlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    private static string SheetFileName(CatalogImportEntityType entityType) =>
+        entityType == CatalogImportEntityType.Collections ? "internal-categories" : "categories";
+
+    private async Task SaveFileAsync(
+        CatalogPackageJob job, IBackgroundJobContext context, byte[] fileBytes, string fileName, string contentType, int rows, CancellationToken cancellationToken)
+    {
+        await ReportProgress(job, context, 80, cancellationToken);
+
+        using var saveStream = new MemoryStream(fileBytes);
+        var stored = await fileStorage.SaveAsync(saveStream, fileName, contentType, "catalog-exports", cancellationToken);
+
+        var summary = new CatalogPackageSummary(rows, 0, 0, 0, []);
+        job.MarkCompleted(stored.StorageKey, stored.FileName, JsonSerializer.Serialize(summary));
+        await catalogDb.SaveChangesAsync(cancellationToken);
+        await context.ReportProgressAsync(100, cancellationToken);
+    }
+
+    /// <summary>The storefront categories or the internal ones, products or not: all of them, or the ones asked for.</summary>
+    private async Task<(int Rows, ParsedCatalogPackage Package)> BuildSheetAsync(ExportCatalogJobPayload payload, CancellationToken ct)
+    {
+        var wanted = payload.RecordIds?.ToHashSet();
+        if (payload.EntityType == CatalogImportEntityType.Collections)
+        {
+            var all = await catalogDb.ProductCollections.AsNoTracking().ToListAsync(ct);
+            var ordered = InTreeOrder(all, c => c.Id, c => c.ParentId, c => (c.SortOrder, c.Name)).Where(c => wanted?.Contains(c.Id) ?? true).ToList();
+            return (ordered.Count, ParsedCatalogPackage.Empty with { Collections = CollectionRows(all, ordered) });
+        }
+
+        var categories = await catalogDb.Categories.AsNoTracking().ToListAsync(ct);
+        var rows = InTreeOrder(categories, c => c.Id, c => c.ParentId, c => (c.SortOrder, c.NameEn)).Where(c => wanted?.Contains(c.Id) ?? true).ToList();
+        return (rows.Count, ParsedCatalogPackage.Empty with { Categories = await CategoryRowsAsync(categories, rows, ct) });
+    }
+
+    /// <summary>Each record followed by the ones under it, siblings by position: the order the admin page shows them in.</summary>
+    private static List<T> InTreeOrder<T>(IReadOnlyList<T> all, Func<T, Guid> id, Func<T, Guid?> parentId, Func<T, (int, string)> order)
+        where T : class
+    {
+        var ids = all.Select(id).ToHashSet();
+        var children = all.OrderBy(order).ToLookup(x => parentId(x) is { } parent && ids.Contains(parent) ? parent : Guid.Empty);
+        var result = new List<T>();
+        var seen = new HashSet<Guid>();
+        void Add(Guid parent)
+        {
+            foreach (var item in children[parent].Where(x => seen.Add(id(x))))
+            {
+                result.Add(item);
+                Add(id(item));
+            }
+        }
+
+        Add(Guid.Empty);
+        result.AddRange(all.Where(x => !seen.Contains(id(x)))); // a loop already in the data must not hide its categories
+        return result;
+    }
+
+    private async Task<List<ParsedCategoryRow>> CategoryRowsAsync(List<Category> all, IReadOnlyList<Category> rows, CancellationToken ct)
+    {
+        var byId = all.ToDictionary(c => c.Id);
+        var filters = new CategoryFilterLists(
+            await catalogDb.CategoryFacetSettings.AsNoTracking().ToListAsync(ct), id => byId.GetValueOrDefault(id)?.ParentId);
+        return rows.Select((c, i) =>
+        {
+            var (added, dropped) = filters.Difference(c.Id, c.ParentId);
+            return new ParsedCategoryRow(
+                i + 1, c.Slug, c.NameEn, c.NameAr, c.ParentId.HasValue ? byId.GetValueOrDefault(c.ParentId.Value)?.Slug : null,
+                c.IsActive, c.SortOrder,
+                c.IsDraft ? "Draft" : c.IsActive ? "Active" : "Inactive",
+                c.DescriptionHtml, c.DescriptionAr, added, dropped);
+        }).ToList();
+    }
+
+    private static List<ParsedCollectionRow> CollectionRows(List<ProductCollection> all, IReadOnlyList<ProductCollection> rows)
+    {
+        var index = IndexOf(all);
+        return rows.Select((c, i) => new ParsedCollectionRow(
+            i + 1, c.Name, c.Description, c.Color, c.Icon,
+            index.Parent(c.Id) is { } parent ? index.Ref(parent) : null, c.SortOrder,
+            index.Key(c.Id), index.Parent(c.Id) is { } parentId ? index.Key(parentId) : null)).ToList();
+    }
+
+    private static InternalCategoryIndex IndexOf(IEnumerable<ProductCollection> all) => new(all.Select(c => (c.Id, c.Name, c.ParentId)));
 
     private static async Task ReportProgress(CatalogPackageJob job, IBackgroundJobContext context, int percent, CancellationToken ct)
     {
@@ -138,41 +223,7 @@ internal sealed class ExportCatalogJobHandler(
         var categoriesInScope = CollectWithAncestors(allCategories, referencedCategoryIds);
         var categorySlugById = allCategories.ToDictionary(c => c.Id, c => c.Slug);
 
-        var facetsByCategory = options.IncludeCategories
-            ? (await catalogDb.CategoryFacetSettings.AsNoTracking().Where(s => s.IsVisible).OrderBy(s => s.SortOrder).ToListAsync(ct))
-                .GroupBy(s => s.CategoryId).ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(s => s.GroupKey).ToList())
-            : new Dictionary<Guid, IReadOnlyList<string>>();
-        var parentIdByCategory = allCategories.ToDictionary(c => c.Id, c => c.ParentId);
-
-        // What a category inherits: its parent's own list, else the nearest ancestor's, else the store default.
-        IReadOnlyList<string> Inherited(Guid? parentId)
-        {
-            var seen = new HashSet<Guid>();
-            while (parentId is { } id && seen.Add(id))
-            {
-                if (facetsByCategory.TryGetValue(id, out var own))
-                {
-                    return own;
-                }
-
-                parentId = parentIdByCategory.GetValueOrDefault(id);
-            }
-
-            return facetsByCategory.GetValueOrDefault(CategoryFacetSetting.DefaultCategoryId) ?? [];
-        }
-
-        var categoryRows = categoriesInScope.Select((c, i) =>
-        {
-            var own = facetsByCategory.GetValueOrDefault(c.Id);
-            var inherited = Inherited(c.ParentId);
-            return new ParsedCategoryRow(
-                i + 1, c.Slug, c.NameEn, c.NameAr, c.ParentId.HasValue ? categorySlugById.GetValueOrDefault(c.ParentId.Value) : null,
-                c.IsActive, c.SortOrder,
-                c.IsDraft ? "Draft" : c.IsActive ? "Active" : "Inactive",
-                c.DescriptionHtml, c.DescriptionAr,
-                own?.Except(inherited, StringComparer.OrdinalIgnoreCase).ToList(),
-                own is null ? null : inherited.Except(own, StringComparer.OrdinalIgnoreCase).ToList());
-        }).ToList();
+        var categoryRows = await CategoryRowsAsync(allCategories, categoriesInScope, ct);
 
         var referencedCollectionIds = products.SelectMany(p => p.Collections.Select(pc => pc.CollectionId))
             .Concat(variants.SelectMany(v => v.Collections.Select(c => c.CollectionId))).ToHashSet();
@@ -181,11 +232,10 @@ internal sealed class ExportCatalogJobHandler(
             ? await catalogDb.ProductCollections.AsNoTracking().ToListAsync(ct)
             : [];
         var collectionsInScope = CollectCollectionsWithAncestors(allCollections, referencedCollectionIds);
-        var collectionNameById = allCollections.ToDictionary(c => c.Id, c => c.Name);
+        var collectionIndex = IndexOf(allCollections);
+        var collectionNameById = allCollections.ToDictionary(c => c.Id, c => collectionIndex.Ref(c.Id));
 
-        var collectionRows = collectionsInScope.Select((c, i) => new ParsedCollectionRow(
-            i + 1, c.Name, c.Description, c.Color, c.Icon,
-            c.ParentId.HasValue ? collectionNameById.GetValueOrDefault(c.ParentId.Value) : null, c.SortOrder)).ToList();
+        var collectionRows = CollectionRows(allCollections, collectionsInScope);
 
         var images = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         // A product without a SKU of its own is written with its short code, which the import understands, unless two products share it.

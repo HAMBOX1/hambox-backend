@@ -75,10 +75,10 @@ public sealed class CatalogPackageJob : AggregateRoot, IAuditable
             Guid.NewGuid(), CatalogPackageDirection.Import, format, entityType, storageKey, fileName, fileSizeBytes);
     }
 
-    public static CatalogPackageJob CreateExportRequest(CatalogPackageFormat format)
+    public static CatalogPackageJob CreateExportRequest(CatalogPackageFormat format, CatalogImportEntityType entityType = CatalogImportEntityType.FullPackage)
     {
         return new CatalogPackageJob(
-            Guid.NewGuid(), CatalogPackageDirection.Export, format, CatalogImportEntityType.FullPackage, string.Empty, string.Empty, 0);
+            Guid.NewGuid(), CatalogPackageDirection.Export, format, entityType, string.Empty, string.Empty, 0);
     }
 
     public void AttachBackgroundJob(Guid backgroundJobId)

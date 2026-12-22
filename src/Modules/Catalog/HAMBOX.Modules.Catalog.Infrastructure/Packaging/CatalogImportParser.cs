@@ -70,6 +70,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
 
         var sheet = FindSheet(workbook, entityType.ToString())
             ?? (entityType == CatalogImportEntityType.Codes ? FindSheet(workbook, "Stock") : null)
+            ?? (entityType == CatalogImportEntityType.Collections ? FindSheet(workbook, ClientSheetsWriter.InternalCategoriesSheet) : null)
             ?? workbook.Worksheets.FirstOrDefault();
         // The Pricing sheet has a banner row above its headers, so its header row is found by the SKU column.
         return ToPackage(entityType, ReadSheetRows(sheet, entityType == CatalogImportEntityType.Pricing ? "SKU" : null), [], [], [], []);
@@ -391,7 +392,8 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         NullIfEmpty(Get(row, "NameAr")),
         NullIfEmpty(Get(row, "ParentSlug")),
         string.IsNullOrWhiteSpace(Get(row, "IsActive")) ? null : ParseBool(Get(row, "IsActive"), true),
-        OptionalInt(Get(row, "SortOrder")));
+        OptionalInt(Get(row, "SortOrder")),
+        ParseError: SortOrderProblem(Get(row, "SortOrder")));
 
     private static ParsedCollectionRow ToCollectionRow(Dictionary<string, string> row, int index) => new(
         RowNumber(row, index),
@@ -399,8 +401,12 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         NullIfEmpty(Get(row, "Description")),
         NullIfEmpty(Get(row, "Color")),
         NullIfEmpty(Get(row, "Icon")),
-        NullIfEmpty(Get(row, "ParentName")),
-        OptionalInt(Get(row, "SortOrder")));
+        NullIfEmpty(Get(row, "Parent")) ?? NullIfEmpty(Get(row, "ParentName")),
+        OptionalInt(Get(row, "SortOrder")),
+        NullIfEmpty(Get(row, "Key")),
+        null,
+        SplitList(Get(row, "ClearFields").Replace(';', ',')),
+        SortOrderProblem(Get(row, "SortOrder")));
 
     private static ParsedProductRow ToProductRow(Dictionary<string, string> row, int index)
     {
@@ -485,6 +491,10 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
 
     internal static int? OptionalInt(string value) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? result : null;
+
+    /// <summary>A position that is not a whole number is reported: left alone it would look imported.</summary>
+    internal static string? SortOrderProblem(string value) =>
+        string.IsNullOrWhiteSpace(value) || OptionalInt(value) is not null ? null : $"SortOrder '{value}' is not a whole number.";
 
     /// <summary>The cell's text when it is not an operation we know, so a typo is reported instead of running as Auto.</summary>
     internal static string? UnknownOperation(string value) =>

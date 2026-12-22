@@ -19,10 +19,15 @@ internal sealed class GetCatalogImportLookupsQueryHandler(ICatalogDbContext dbCo
             .Select(c => new CatalogImportLookupItem(c.Slug, c.NameEn))
             .ToListAsync(cancellationToken);
 
-        var collections = await dbContext.ProductCollections.AsNoTracking()
-            .OrderBy(c => c.Name)
-            .Select(c => new CatalogImportLookupItem(c.Name, c.Name))
-            .ToListAsync(cancellationToken);
+        // Written the way the import reads them: by name, or by path where two share a name.
+        var collectionIndex = new InternalCategoryIndex((await dbContext.ProductCollections.AsNoTracking()
+                .Select(c => new { c.Id, c.Name, c.ParentId })
+                .ToListAsync(cancellationToken))
+            .Select(c => (c.Id, c.Name, c.ParentId)));
+        var collections = collectionIndex.Ids.Select(collectionIndex.Ref)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .Select(name => new CatalogImportLookupItem(name, name))
+            .ToList();
 
         // Distinct group keys already in use catalog-wide — generated fresh from the DB on every
         // template download ("no code changes needed" per the import assistant requirements), not

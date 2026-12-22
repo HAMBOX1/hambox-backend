@@ -314,7 +314,7 @@ internal sealed class ResetCategoryFilterConfigCommandHandler(ICatalogDbContext 
 /// <summary>One earlier version of a category's filter list.</summary>
 public sealed record FilterListHistoryDto(Guid Id, string Action, int ItemCount, string? ChangedBy, DateTimeOffset ChangedOnUtc);
 
-internal static class FilterListSnapshots
+public static class FilterListSnapshots
 {
     /// <summary>Remembers the list as it is now (before the change about to be saved). An empty list is not worth a version.</summary>
     public static void Record(ICatalogDbContext db, Guid categoryId, string action, IReadOnlyCollection<CategoryFacetSetting> current, string? userId)

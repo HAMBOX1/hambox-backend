@@ -314,7 +314,10 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         }
     }
 
-    public async Task<byte[]> ExportAsync(params Guid[] productIds)
+    public Task<byte[]> ExportAsync(params Guid[] productIds) => ExportSheetAsync(CatalogImportEntityType.FullPackage, productIds);
+
+    public async Task<byte[]> ExportSheetAsync(
+        CatalogImportEntityType entityType, Guid[]? productIds = null, Guid[]? recordIds = null, CatalogPackageOptions? options = null)
     {
         Guid jobId;
         await using var db = NewContext();
@@ -324,7 +327,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         jobId = job.Id;
         var handler = new ExportCatalogJobHandler(new JsonJobSerializer(), db, null!, _files, null!, null!, null!);
         await handler.HandleAsync(
-            new ExportCatalogJobPayload(jobId, productIds, CatalogPackageFormat.Xlsx, new CatalogPackageOptions(), false, false, null),
+            new ExportCatalogJobPayload(jobId, productIds ?? [], CatalogPackageFormat.Xlsx, options ?? new CatalogPackageOptions(), false, false, null, entityType, recordIds),
             new JobContext(jobId), CancellationToken.None);
         await using var stream = await _files.OpenReadAsync(job.ResultStorageKey!);
         using var copy = new MemoryStream();

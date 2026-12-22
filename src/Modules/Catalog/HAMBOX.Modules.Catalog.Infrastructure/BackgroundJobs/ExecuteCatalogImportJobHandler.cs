@@ -4,6 +4,7 @@ using HAMBOX.Application.Abstractions;
 using HAMBOX.Application.BackgroundJobs;
 using HAMBOX.Application.Variants;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Application.Features.Categories.CategoryFilters;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 using HAMBOX.Modules.Catalog.Application.Features.Inventory;
 using HAMBOX.Modules.Catalog.Application.Services;
@@ -221,12 +222,10 @@ internal sealed class ExecuteCatalogImportJobHandler(
         CancellationToken cancellationToken)
     {
         var slugToId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-        var collectionNameToId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var collectionTokenToId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var productKeyToId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var skuToVariantId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var takenSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var effectiveFilterGroups = new Dictionary<Guid, IReadOnlyList<string>>();
-        var knownFilterKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var takenSkus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // ---------- Categories (parents before children — iterative pass) ----------
@@ -237,20 +236,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
             FailInvalid(plan.Categories, r => $"Category '{r.Slug}'", summary);
             var remaining = new List<CatalogImportPlanRow<ParsedCategoryRow>>(plan.Categories.Where(r => r.Status != CatalogImportRowStatus.Invalid));
-            var configuresFilters = remaining.Any(r => r.Row.FilterGroups is { Count: > 0 } || r.Row.ExcludedFilterGroups is { Count: > 0 });
-            if (configuresFilters)
-            {
-                foreach (var key in await catalogDb.ProductOptionGroups.AsNoTracking().Select(g => g.Key).Distinct().ToListAsync(cancellationToken))
-                {
-                    knownFilterKeys[key] = key;
-                }
-
-                foreach (var key in await catalogDb.FilterDefinitions.AsNoTracking().Select(d => d.Key).ToListAsync(cancellationToken))
-                {
-                    knownFilterKeys[key] = key;
-                }
-            }
-
+            var placed = new List<Category>();
             var progressed = true;
             while (remaining.Count > 0 && progressed)
             {
@@ -275,12 +261,18 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         {
                             var existing = await catalogDb.Categories.FirstAsync(c => c.Id == existingId, cancellationToken);
                             // A blank cell keeps what is there: the Arabic name, the parent (unless cleared by name) and so on.
+                            var oldParent = existing.ParentId;
                             var newParent = parentId ?? (CatalogImportText.Names(row.ClearFields, "ParentCategoryKey", "ParentSlug") ? null : existing.ParentId);
                             existing.Update(row.NameAr ?? existing.NameAr, string.IsNullOrWhiteSpace(row.NameEn) ? existing.NameEn : row.NameEn, existing.Slug, newParent);
                             ApplyCategoryState(existing, row);
-                            if (configuresFilters)
+                            if (row.FilterList is { } filters && planRow.Changes?.Any(c => c.Field == "FilterGroups") == true)
                             {
-                                await ApplyFilterGroupsAsync(row, newParent, existingId, effectiveFilterGroups, knownFilterKeys, cancellationToken);
+                                await SaveFilterListAsync(existingId, filters, job.CreatedBy, cancellationToken);
+                            }
+
+                            if (existing.ParentId != oldParent)
+                            {
+                                placed.Add(existing);
                             }
 
                             summary.Updated++;
@@ -298,10 +290,12 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         category.Deactivate(); // a new category is shown to customers only when its row says Active
                         ApplyCategoryState(category, row);
                         catalogDb.Categories.Add(category);
-                        if (configuresFilters)
+                        if (row.FilterList is { } filters)
                         {
-                            await ApplyFilterGroupsAsync(row, parentId, category.Id, effectiveFilterGroups, knownFilterKeys, cancellationToken);
+                            await SaveFilterListAsync(category.Id, filters, job.CreatedBy, cancellationToken);
                         }
+
+                        placed.Add(category);
 
                         slugToId[row.Slug] = category.Id;
                         slugToId[slug] = category.Id;
@@ -321,21 +315,29 @@ internal sealed class ExecuteCatalogImportJobHandler(
             }
 
             await catalogDb.SaveChangesAsync(cancellationToken);
+
+            // A category without a picture shows its parent's, so one that is new or has moved takes the picture of where it now is.
+            // The ones under another placed category get theirs with it.
+            var placedIds = placed.Select(c => c.Id).ToHashSet();
+            foreach (var category in placed.Where(c => c.ParentId is not { } parent || !placedIds.Contains(parent)))
+            {
+                await CategoryImageResolution.ApplyAndPropagateAsync(catalogDb, category, cancellationToken);
+                await catalogDb.SaveChangesAsync(cancellationToken);
+            }
         }
 
-        // ---------- Collections (parents before children — iterative pass, mirrors Categories).
-        // ponytail: parent lookup keyed by flat Name (last-write-wins on duplicate names across
-        // different parents) rather than a fully-qualified path — collections are informal tags,
-        // not a strict namespace like Category.Slug; revisit if same-name collisions cause confusion. ----------
+        // ---------- Internal categories (collections), parents before children. The plan has settled which one every name means. ----------
         if (options.IncludeCollections)
         {
-            var nameToId = collectionNameToId;
-            (await catalogDb.ProductCollections.AsNoTracking().Select(c => new { c.Id, c.Name }).ToListAsync(cancellationToken))
-                .ForEach(c => nameToId[c.Name] = c.Id);
+            var stored = new InternalCategoryIndex((await catalogDb.ProductCollections.AsNoTracking().Select(c => new { c.Id, c.Name, c.ParentId }).ToListAsync(cancellationToken))
+                .Select(c => (c.Id, c.Name, c.ParentId)));
+            foreach (var id in stored.Ids)
+            {
+                collectionTokenToId[stored.Ref(id)] = id;
+            }
 
-            FailInvalid(plan.Collections, r => $"Collection '{r.Name}'", summary);
-            var remainingCollections = new List<CatalogImportPlanRow<ParsedCollectionRow>>(
-                plan.Collections.Where(r => r.Status != CatalogImportRowStatus.Invalid));
+            FailInvalid(plan.Collections, r => $"Internal category '{r.Name}'", summary);
+            var remainingCollections = plan.Collections.Where(r => r.Status != CatalogImportRowStatus.Invalid).ToList();
             var progressedCollections = true;
             while (remainingCollections.Count > 0 && progressedCollections)
             {
@@ -343,13 +345,12 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 foreach (var planRow in remainingCollections.ToList())
                 {
                     var row = planRow.Row;
-                    if (!string.IsNullOrEmpty(row.ParentName) && !nameToId.ContainsKey(row.ParentName))
+                    if (row.ParentToken is not null && !collectionTokenToId.ContainsKey(row.ParentToken))
                     {
-                        continue; // parent not resolved yet — retry next pass
+                        continue; // parent not created yet — retry next pass
                     }
 
-                    Guid? parentId = string.IsNullOrEmpty(row.ParentName) ? null : nameToId[row.ParentName];
-
+                    Guid? parentId = row.ParentToken is null ? null : collectionTokenToId[row.ParentToken];
                     if (planRow.ExistingId is { } existingId && planRow.Status != CatalogImportRowStatus.New)
                     {
                         if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
@@ -359,19 +360,19 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         else
                         {
                             var existing = await catalogDb.ProductCollections.FirstAsync(c => c.Id == existingId, cancellationToken);
+                            string? Kept(string? value, string? current, params string[] names) =>
+                                value ?? (CatalogImportText.Names(row.ClearFields, names) ? null : current);
                             existing.Update(
-                                row.Name, row.Description ?? existing.Description, row.Color ?? existing.Color, row.Icon ?? existing.Icon,
-                                parentId, row.SortOrder ?? existing.SortOrder);
+                                row.Name, Kept(row.Description, existing.Description, "Description", "DescriptionEN"), Kept(row.Color, existing.Color, "Color"),
+                                Kept(row.Icon, existing.Icon, "Icon"), parentId, row.SortOrder ?? existing.SortOrder);
                             summary.Updated++;
                         }
-
-                        nameToId[row.Name] = existingId;
                     }
                     else
                     {
                         var collection = ProductCollection.Create(row.Name, row.Description, row.Color, row.Icon, parentId, row.SortOrder ?? 0);
                         catalogDb.ProductCollections.Add(collection);
-                        nameToId[row.Name] = collection.Id;
+                        collectionTokenToId[row.Token!] = collection.Id;
                         summary.Created++;
                     }
 
@@ -383,7 +384,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
             foreach (var stuck in remainingCollections)
             {
                 summary.Failed++;
-                summary.Errors.Add($"Collection '{stuck.Row.Name}': parent collection could not be resolved.");
+                summary.Errors.Add($"Internal category '{stuck.Row.Name}': its parent could not be resolved.");
             }
 
             await catalogDb.SaveChangesAsync(cancellationToken);
@@ -436,7 +437,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 }
 
                 var additional = row.AdditionalCategorySlugs.Where(slugToId.ContainsKey).Select(slug => slugToId[slug]).ToList();
-                var collections = (row.CollectionNames ?? []).Where(collectionNameToId.ContainsKey).Select(name => collectionNameToId[name]).ToList();
+                var collections = (row.CollectionNames ?? []).Where(collectionTokenToId.ContainsKey).Select(name => collectionTokenToId[name]).ToList();
                 if (planRow.ExistingId is { } existingId && planRow.Status != CatalogImportRowStatus.New)
                 {
                     UpdateProduct(loaded[existingId], row, categoryId, additional, collections);
@@ -483,7 +484,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
             job.ReportProgress(60);
             await context.ReportProgressAsync(60, cancellationToken);
-            await ApplyVariantsAsync(plan.Variants, skuStrategy, job.CreatedBy, ProductId, catalogOptions, skuToVariantId, takenSkus, slugToId, collectionNameToId, summary, cancellationToken);
+            await ApplyVariantsAsync(plan.Variants, skuStrategy, job.CreatedBy, ProductId, catalogOptions, skuToVariantId, takenSkus, slugToId, collectionTokenToId, summary, cancellationToken);
             await catalogDb.SaveChangesAsync(cancellationToken);
         }
 
@@ -577,7 +578,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
     /// <summary>Applies a client-layout category row's status and descriptions. A row from an older layout (no status) leaves the state alone.</summary>
     private static void ApplyCategoryState(Category category, ParsedCategoryRow row)
     {
-        if (row.DescriptionEn is not null)
+        if (row.DescriptionEn is not null && !CatalogImportText.SameHtml(category.DescriptionHtml, row.DescriptionEn))
         {
             category.SetDescription(CatalogImportText.ToHtml(row.DescriptionEn));
         }
@@ -629,67 +630,15 @@ internal sealed class ExecuteCatalogImportJobHandler(
         }
     }
 
-    /// <summary>
-    /// A category's filter list is what it inherits (its parent's, else the store default) plus its <c>FilterGroups</c> minus
-    /// its <c>ExcludedFilterGroups</c>. A category that names neither keeps inheriting; one that names either gets its own list.
-    /// </summary>
-    private async Task ApplyFilterGroupsAsync(
-        ParsedCategoryRow row,
-        Guid? parentId,
-        Guid categoryId,
-        Dictionary<Guid, IReadOnlyList<string>> effectiveById,
-        IReadOnlyDictionary<string, string> knownKeys,
-        CancellationToken cancellationToken)
+    /// <summary>Replaces a category's own filter list with the planned one; the list it had is kept as an earlier version that can be brought back.</summary>
+    private async Task SaveFilterListAsync(Guid categoryId, IReadOnlyList<CategoryFilterInput> list, string? userId, CancellationToken cancellationToken)
     {
-        var inherited = await InheritedFilterGroupsAsync(parentId, effectiveById, cancellationToken);
-        var include = (row.FilterGroups ?? []).Select(k => knownKeys.GetValueOrDefault(k, k)).ToList();
-        var exclude = new HashSet<string>((row.ExcludedFilterGroups ?? []).Select(k => knownKeys.GetValueOrDefault(k, k)), StringComparer.OrdinalIgnoreCase);
-        if (include.Count == 0 && exclude.Count == 0)
-        {
-            effectiveById[categoryId] = inherited;
-            return;
-        }
-
-        var effective = inherited.Concat(include).Where(k => !exclude.Contains(k)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        catalogDb.CategoryFacetSettings.RemoveRange(await catalogDb.CategoryFacetSettings.Where(s => s.CategoryId == categoryId).ToListAsync(cancellationToken));
-        for (var order = 0; order < effective.Count; order++)
-        {
-            catalogDb.CategoryFacetSettings.Add(CategoryFacetSetting.Create(categoryId, effective[order], null, null, order, true));
-        }
-
-        effectiveById[categoryId] = effective;
+        var current = await catalogDb.CategoryFacetSettings.Where(s => s.CategoryId == categoryId).ToListAsync(cancellationToken);
+        FilterListSnapshots.Record(catalogDb, categoryId, "Imported", current, userId);
+        catalogDb.CategoryFacetSettings.RemoveRange(current);
+        catalogDb.CategoryFacetSettings.AddRange(list.Select((f, order) => CategoryFacetSetting.Create(
+            categoryId, f.GroupKey, f.DisplayNameEn, f.DisplayNameAr, order, f.IsVisible, f.DependsOnGroupKey, f.DependsOnValues)));
     }
-
-    private async Task<IReadOnlyList<string>> InheritedFilterGroupsAsync(
-        Guid? categoryId, Dictionary<Guid, IReadOnlyList<string>> effectiveById, CancellationToken cancellationToken)
-    {
-        var visited = new HashSet<Guid>();
-        var current = categoryId;
-        while (current is { } id && visited.Add(id))
-        {
-            if (effectiveById.TryGetValue(id, out var known))
-            {
-                return known;
-            }
-
-            var own = await VisibleGroupsAsync(id, cancellationToken);
-            if (own.Count > 0)
-            {
-                return own;
-            }
-
-            current = await catalogDb.Categories.AsNoTracking().Where(c => c.Id == id).Select(c => c.ParentId).FirstOrDefaultAsync(cancellationToken);
-        }
-
-        return await VisibleGroupsAsync(CategoryFacetSetting.DefaultCategoryId, cancellationToken);
-    }
-
-    private async Task<IReadOnlyList<string>> VisibleGroupsAsync(Guid categoryId, CancellationToken cancellationToken) =>
-        await catalogDb.CategoryFacetSettings.AsNoTracking()
-            .Where(s => s.CategoryId == categoryId && s.IsVisible)
-            .OrderBy(s => s.SortOrder)
-            .Select(s => s.GroupKey)
-            .ToListAsync(cancellationToken);
 
     private static void FailInvalid<TRow>(IEnumerable<CatalogImportPlanRow<TRow>> rows, Func<TRow, string> label, ImportRunSummary summary)
     {

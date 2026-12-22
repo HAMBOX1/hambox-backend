@@ -56,7 +56,6 @@ internal sealed class CatalogImportTemplateGenerator : IImportTemplateGenerator
         (string SheetName, ColumnSpec[] Columns, string[][] Samples)[] sections = entityType switch
         {
             CatalogImportEntityType.Categories => [("Categories", CategoryColumns, CategorySamples)],
-            CatalogImportEntityType.Collections => [("Collections", CollectionColumns, CollectionSamples)],
             CatalogImportEntityType.Inventory => [("Inventory", InventoryColumns, InventorySamples)],
             CatalogImportEntityType.Codes => [("Codes", CodeColumns, CodeSamples)],
             // Variants and Inventory Codes are deliberately not part of the Products bundle —
@@ -153,12 +152,6 @@ internal sealed class CatalogImportTemplateGenerator : IImportTemplateGenerator
             {
                 case DropdownKind.Category when lookups.Categories.Count > 0:
                     range.SetDataValidation().List(CategoryListName, true);
-                    break;
-                case DropdownKind.Collection when lookups.Collections.Count > 0:
-                    range.SetDataValidation().List(CollectionListName, true);
-                    break;
-                case DropdownKind.CategoryMulti when lookups.Categories.Count > 0:
-                    ApplyMultiValueList(range, CategoryListName);
                     break;
                 case DropdownKind.CollectionMulti when lookups.Collections.Count > 0:
                     ApplyMultiValueList(range, CollectionListName);
@@ -331,7 +324,6 @@ internal sealed class CatalogImportTemplateGenerator : IImportTemplateGenerator
     {
         None,
         Category,
-        Collection,
         CategoryMulti,
         CollectionMulti,
         VariantGroup,
@@ -357,22 +349,6 @@ internal sealed class CatalogImportTemplateGenerator : IImportTemplateGenerator
     [
         ["gift-cards", "Gift Cards", "بطاقات الهدايا", "", "TRUE", "0"],
         ["steam-gift-cards", "Steam Gift Cards", "بطاقات ستيم", "gift-cards", "TRUE", "1"],
-    ];
-
-    private static readonly ColumnSpec[] CollectionColumns =
-    [
-        new("Name", true, "Collection name, e.g. 'Supplier Bamboo'. Internal-only — never shown to customers."),
-        new("Description", false, "Optional internal note about what this collection is for."),
-        new("Color", false, "Optional hex color for the chip, e.g. '#22C55E'."),
-        new("Icon", false, "Optional PrimeIcons class name, e.g. 'pi pi-star'."),
-        new("ParentName", false, "Name of the parent collection, if any. Must exist elsewhere in this file or already exist.", DropdownKind.Collection),
-        new("SortOrder", false, "Integer display order among sibling collections. Defaults to 0."),
-    ];
-
-    private static readonly string[][] CollectionSamples =
-    [
-        ["Suppliers", "", "", "pi pi-truck", "", "0"],
-        ["Supplier Bamboo", "", "#22C55E", "pi pi-truck", "Suppliers", "1"],
     ];
 
     private static readonly ColumnSpec[] ProductColumns =

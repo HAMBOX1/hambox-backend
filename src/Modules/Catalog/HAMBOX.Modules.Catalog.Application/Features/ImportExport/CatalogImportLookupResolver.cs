@@ -9,7 +9,7 @@ namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 /// client's Products sheet writes it) back to the canonical slug, before <see cref="CatalogImportMatcher.BuildPlanAsync"/>
 /// runs. A path that does not exist is left as typed, so the matcher reports it — unless the admin approved creating it
 /// (a <see cref="CatalogImportCorrection.CreateNew"/> correction), when each missing segment becomes a new, inactive category.
-/// Collections need no equivalent step — their dedupe key already is the friendly <c>Name</c> (see <see cref="CatalogDedupeKeys.Collection"/>).
+/// Internal categories are resolved by the matcher itself (see <see cref="InternalCategoryMatcher"/>).
 /// Runs after <see cref="CatalogImportCorrectionApplier"/> so a "create new category" correction's
 /// synthetic row is already in <paramref name="package"/> and resolves correctly.
 /// </summary>

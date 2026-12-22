@@ -15,7 +15,7 @@ public static class CatalogImportText
     /// <summary>Excel trims nothing but rewrites line ends, and our reader trims cells, so neither counts as a difference.</summary>
     public static bool Same(string? stored, string? sheet) => Normalize(stored) == Normalize(sheet);
 
-    public static bool SameHtml(string? stored, string sheet) => Normalize(stored) == Normalize(ToHtml(sheet));
+    public static bool SameHtml(string? stored, string sheet) => Normalize(stored) == Normalize(sheet) || Normalize(stored) == Normalize(ToHtml(sheet));
 
     private static string Normalize(string? value) => (value ?? string.Empty).Replace("\r\n", "\n").Trim();
 

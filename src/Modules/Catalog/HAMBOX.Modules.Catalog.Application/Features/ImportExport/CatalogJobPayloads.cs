@@ -10,7 +10,9 @@ public sealed record ExportCatalogJobPayload(
     CatalogPackageOptions Options,
     bool EncryptCodes,
     bool PasswordProtectPackage,
-    string? PackagePassword);
+    string? PackagePassword,
+    CatalogImportEntityType EntityType = CatalogImportEntityType.FullPackage,
+    IReadOnlyList<Guid>? RecordIds = null);
 
 /// <summary>Enqueued by <c>ExecuteCatalogImportCommandHandler</c>, consumed by the Infrastructure job handler.</summary>
 public sealed record ExecuteCatalogImportJobPayload(

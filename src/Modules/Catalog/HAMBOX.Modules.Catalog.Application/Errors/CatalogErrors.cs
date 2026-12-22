@@ -442,6 +442,10 @@ public static class CatalogErrors
         "ImportExport.ExportScopeEmpty",
         "Select at least one product, a filter, or the entire catalog to export.");
 
+    public static readonly Error ExportSheetNotSupported = new(
+        "ImportExport.ExportSheetNotSupported",
+        "This kind of data has no sheet of its own to export.");
+
     public static readonly Error InvalidInstructionsImage = new(
         "Instructions.InvalidImage",
         "The uploaded image is invalid.");

@@ -11,4 +11,5 @@ public sealed record ExportCatalogCommand(
     CatalogPackageOptions Options,
     bool EncryptCodes,
     bool PasswordProtectPackage,
-    string? PackagePassword) : IRequest<Result<Guid>>;
+    string? PackagePassword,
+    CatalogImportEntityType EntityType = CatalogImportEntityType.FullPackage) : IRequest<Result<Guid>>;

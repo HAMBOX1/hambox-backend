@@ -1,5 +1,6 @@
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Features.Products;
+using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
 using Microsoft.EntityFrameworkCore;
@@ -132,6 +133,10 @@ public static partial class CatalogImportMatcher
             return false;
         }
 
+        var filters = await FilterPlannerAsync(
+            db, package.Categories, existingCategories.ToDictionary(c => c.Slug, c => (c.Id, c.ParentId), StringComparer.OrdinalIgnoreCase),
+            parentAfter, warnings, cancellationToken);
+
         var slugsInFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var categoryRows = new List<CatalogImportPlanRow<ParsedCategoryRow>>();
         foreach (var row in package.Categories.Concat(autoCreatedCategoryRows))
@@ -147,6 +152,11 @@ public static partial class CatalogImportMatcher
             if (string.IsNullOrWhiteSpace(row.NameEn) && !known)
             {
                 errors.Add("NameEn is required.");
+            }
+
+            if (row.ParseError is not null)
+            {
+                errors.Add(row.ParseError);
             }
 
             TooLong(errors, "NameEN", row.NameEn, CategoryNameMaxLength);
@@ -186,6 +196,7 @@ public static partial class CatalogImportMatcher
                 continue;
             }
 
+            var filterList = filters.Plan(row);
             if (existingCategoryBySlug.TryGetValue(row.Slug, out var existing))
             {
                 var changes = new List<CatalogImportChange>();
@@ -205,84 +216,45 @@ public static partial class CatalogImportMatcher
                     changes.Add(new("Parent", parentBefore, parentAfter.GetValueOrDefault(row.Slug)));
                 }
 
-                if (row.FilterGroups is { Count: > 0 } || row.ExcludedFilterGroups is { Count: > 0 })
+                if (filterList.After is { } shown)
                 {
-                    changes.Add(new("FilterGroups", null, string.Join("; ", (row.FilterGroups ?? []).Concat((row.ExcludedFilterGroups ?? []).Select(g => $"-{g}")))));
+                    changes.Add(new("FilterGroups", string.Join("; ", filterList.Before), string.Join("; ", shown)));
                 }
 
-                categoryRows.Add(new(row, StatusOf(true, changes), existing.Id, [], [], changes));
+                if (CatalogImportText.Names(row.ClearFields, "DescriptionEN") && existing.DescriptionHtml is not null)
+                {
+                    changes.Add(new("DescriptionEn", existing.DescriptionHtml, null));
+                }
+
+                if (CatalogImportText.Names(row.ClearFields, "DescriptionAR") && existing.DescriptionAr is not null)
+                {
+                    changes.Add(new("DescriptionAr", existing.DescriptionAr, null));
+                }
+
+                categoryRows.Add(new(row with { FilterList = filterList.List }, StatusOf(true, changes), existing.Id, [], [], changes));
             }
             else
             {
-                categoryRows.Add(new(row, CatalogImportRowStatus.New, null, [], []));
+                categoryRows.Add(new(row with { FilterList = filterList.List }, CatalogImportRowStatus.New, null, [], []));
             }
         }
 
-        // ---------- Collections (dedupe by Name+ParentName since collections have no slug) ----------
+        // ---------- Internal categories (collections) ----------
         var existingCollections = await db.ProductCollections.AsNoTracking()
-            .Select(c => new { c.Id, c.Name, c.Description, c.Color, c.Icon, c.ParentId, c.SortOrder })
+            .Select(c => new ExistingCollection(c.Id, c.Name, c.Description, c.Color, c.Icon, c.ParentId, c.SortOrder))
             .ToListAsync(cancellationToken);
-        var collectionNameById = existingCollections.ToDictionary(c => c.Id, c => c.Name);
-        var existingCollectionByKey = existingCollections
-            .GroupBy(c => (Name: c.Name, ParentName: c.ParentId.HasValue ? collectionNameById.GetValueOrDefault(c.ParentId.Value) : null), new CollectionKeyComparer())
-            .ToDictionary(g => g.Key, g => g.First(), new CollectionKeyComparer());
-        var knownCollectionNames = package.Collections
-            .Select(c => c.Name)
-            .Concat(existingCollections.Select(c => c.Name))
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        bool CollectionExists(string name) =>
-            knownCollectionNames.Contains(name);
-
-        var collectionRows = new List<CatalogImportPlanRow<ParsedCollectionRow>>();
-        foreach (var row in package.Collections)
-        {
-            var errors = new List<string>();
-            var fieldIssues = new List<CatalogImportFieldIssue>();
-            if (string.IsNullOrWhiteSpace(row.Name))
-            {
-                errors.Add("Name is required.");
-            }
-
-            TooLong(errors, "Name", row.Name, 200);
-            TooLong(errors, "Description", row.Description, 1000);
-            TooLong(errors, "Color", row.Color, 20);
-            TooLong(errors, "Icon", row.Icon, 50);
-            ModeProblem(errors, mode, existingCollectionByKey.ContainsKey((row.Name, row.ParentName)), $"Internal category '{row.Name}'");
-
-            if (!string.IsNullOrWhiteSpace(row.ParentName) && !CollectionExists(row.ParentName))
-            {
-                errors.Add($"Parent collection '{row.ParentName}' was not found.");
-                fieldIssues.Add(new("ParentName", row.ParentName, "UnknownCollection"));
-            }
-
-            if (errors.Count > 0)
-            {
-                collectionRows.Add(new(row, CatalogImportRowStatus.Invalid, null, errors, fieldIssues));
-                continue;
-            }
-
-            if (existingCollectionByKey.TryGetValue((row.Name, row.ParentName), out var existing))
-            {
-                var changes = new List<CatalogImportChange>();
-                Changed(changes, "Description", existing.Description, row.Description);
-                Changed(changes, "Color", existing.Color, row.Color);
-                Changed(changes, "Icon", existing.Icon, row.Icon);
-                Changed(changes, "SortOrder", existing.SortOrder.ToString(), row.SortOrder?.ToString());
-                collectionRows.Add(new(row, StatusOf(true, changes), existing.Id, [], [], changes));
-            }
-            else
-            {
-                collectionRows.Add(new(row, CatalogImportRowStatus.New, null, [], []));
-            }
-        }
+        var collectionIndex = new InternalCategoryIndex(existingCollections.Select(c => (c.Id, c.Name, c.ParentId)));
+        var collectionMatcher = new InternalCategoryMatcher(collectionIndex, package.Collections);
+        var collectionRows = PlanCollections(package.Collections, existingCollections, collectionMatcher, mode);
+        var collectionTokens = collectionMatcher.Tokens();
+        string? CollectionProblem(string name) => collectionTokens.Contains(name) ? null : collectionMatcher.Resolve(name).Problem;
+        package = WithCollectionTokens(package, collectionMatcher);
 
         // ---------- Products, option groups, options and variants ----------
         var section = await PlanProductsAsync(
             package,
             package.Products,
-            new PlanScope(db, existingProducts, categorySlugById, collectionNameById, CategoryProblem, CollectionExists, skuStrategy, mode, warnings,
+            new PlanScope(db, existingProducts, categorySlugById, existingCollections.ToDictionary(c => c.Id, c => collectionIndex.Ref(c.Id)), CategoryProblem, CollectionProblem, skuStrategy, mode, warnings,
                 strategy, (rowOverrides ?? []).GroupBy(o => (o.EntityType, o.RowNumber)).ToDictionary(g => g.Key, g => g.Last().Strategy)),
             cancellationToken);
 
@@ -459,13 +431,25 @@ public static partial class CatalogImportMatcher
     public static string? CategoryStatus(ParsedCategoryRow row) =>
         NullIfBlank(row.Status) ?? row.IsActive switch { true => "Active", false => "Inactive", null => null };
 
-    private sealed class CollectionKeyComparer : IEqualityComparer<(string Name, string? ParentName)>
+    /// <summary>The planner for the file's filter columns. A file without categories skips reading the catalog's filters.</summary>
+    private static async Task<CategoryFilterPlanner> FilterPlannerAsync(
+        ICatalogDbContext db, IReadOnlyList<ParsedCategoryRow> rows, IReadOnlyDictionary<string, (Guid Id, Guid? ParentId)> existing,
+        IReadOnlyDictionary<string, string?> parentAfter, List<string> warnings, CancellationToken cancellationToken)
     {
-        public bool Equals((string Name, string? ParentName) x, (string Name, string? ParentName) y) =>
-            string.Equals(x.Name, y.Name, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(x.ParentName ?? string.Empty, y.ParentName ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        var parentById = existing.Values.ToDictionary(c => c.Id, c => c.ParentId);
+        List<CategoryFacetSetting> settings = [];
+        List<string> keys = [];
+        if (rows.Count > 0)
+        {
+            settings = await db.CategoryFacetSettings.AsNoTracking().ToListAsync(cancellationToken);
+            keys = await db.ProductOptionGroups.AsNoTracking().Select(g => g.Key).Distinct().ToListAsync(cancellationToken);
+            keys.AddRange(await db.FilterDefinitions.AsNoTracking().Select(d => d.Key).ToListAsync(cancellationToken));
+        }
 
-        public int GetHashCode((string Name, string? ParentName) obj) =>
-            HashCode.Combine(obj.Name.ToUpperInvariant(), (obj.ParentName ?? string.Empty).ToUpperInvariant());
+        return new(
+            new CategoryFilterLists(settings, id => parentById.GetValueOrDefault(id)), existing, parentAfter,
+            rows.Where(r => !string.IsNullOrWhiteSpace(r.Slug)).GroupBy(r => r.Slug, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
+            keys, warnings);
     }
 }

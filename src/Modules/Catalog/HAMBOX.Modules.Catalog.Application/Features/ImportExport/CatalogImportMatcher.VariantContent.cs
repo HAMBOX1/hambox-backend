@@ -82,10 +82,13 @@ public static partial class CatalogImportMatcher
             }
         }
 
-        foreach (var name in (content.CollectionNames ?? []).Where(name => !scope.CollectionExists(name)))
+        foreach (var name in content.CollectionNames ?? [])
         {
-            errors.Add($"Collection '{name}' was not found.");
-            issues.Add(new("CollectionNames", name, "UnknownCollection"));
+            if (scope.CollectionProblem(name) is { } collectionProblem)
+            {
+                errors.Add(collectionProblem);
+                issues.Add(new("CollectionNames", name, "UnknownCollection"));
+            }
         }
 
         if (!VariantContentHandlers.IsPicture(content.ImageUrl))

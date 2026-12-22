@@ -30,6 +30,7 @@ internal static class ClientSheets
         {
             CatalogImportEntityType.Categories when IsCategorySheet(rows) => [.. ClientSheetsWriter.CategoryHeaders, "ClearFields", "ParentSlug"],
             CatalogImportEntityType.Products when IsProductSheet(rows) => [.. ClientSheetsWriter.ProductHeaders, "CategorySlug"],
+            CatalogImportEntityType.Collections when rows.Count > 0 && rows[0].ContainsKey("Key") => [.. ClientSheetsWriter.InternalCategoryHeaders, "ParentName"],
             CatalogImportEntityType.Pricing => [.. ClientSheetsWriter.PricingHeaders, "CostPrice", "NormalPrice", "SalePrice", "ElitePrice"],
             CatalogImportEntityType.Codes when IsStockSheet(rows) => ClientSheetsWriter.StockHeaders,
             _ => null,
@@ -109,7 +110,11 @@ internal static class ClientSheets
                 return new ParsedCollectionRow(
                     CatalogImportParser.RowNumber(r, i), Get(r, "NameEN"), CatalogImportParser.NullIfEmpty(Get(r, "DescriptionEN")), null, null,
                     parent.Length == 0 ? null : keyToName.GetValueOrDefault(parent, parent),
-                    OptionalInt(Get(r, "SortOrder")));
+                    OptionalInt(Get(r, "SortOrder")),
+                    CatalogImportParser.NullIfEmpty(Get(r, "CategoryKey")),
+                    CatalogImportParser.NullIfEmpty(parent),
+                    List(Get(r, "ClearFields")),
+                    CatalogImportParser.SortOrderProblem(Get(r, "SortOrder")));
             })
             .ToList();
 
@@ -131,7 +136,8 @@ internal static class ClientSheets
                 CatalogImportParser.NullIfEmpty(Get(r, "DescriptionAR")),
                 List(Get(r, "FilterGroups")),
                 List(Get(r, "ExcludedFilterGroups")),
-                List(Get(r, "ClearFields")));
+                List(Get(r, "ClearFields")),
+                CatalogImportParser.SortOrderProblem(Get(r, "SortOrder")));
         }).ToList();
 
         return (categories, collections);

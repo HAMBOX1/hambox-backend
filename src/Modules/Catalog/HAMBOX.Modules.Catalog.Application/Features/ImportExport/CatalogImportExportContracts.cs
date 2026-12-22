@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using HAMBOX.Modules.Catalog.Application.Features.Categories.CategoryFilters;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
@@ -19,7 +21,8 @@ public sealed record CatalogPackageOptions(
 /// Either an explicit id list, a server-resolved filter ("selected"/"filtered"), or the entire
 /// catalog with no cap — <see cref="BulkProductSelectionResolver"/>'s 2000-row cap exists to protect
 /// interactive admin bulk actions and is deliberately bypassed for <see cref="ExportEntireCatalog"/>,
-/// since "migrate the whole catalog" is this feature's primary use case.
+/// since "migrate the whole catalog" is this feature's primary use case. <see cref="RecordIds"/> narrows a Categories or Internal
+/// Categories sheet to those records (null = all of them); it means nothing to the other exports.
 /// </summary>
 public sealed record CatalogExportScope(
     IReadOnlyList<Guid>? ProductIds,
@@ -27,7 +30,9 @@ public sealed record CatalogExportScope(
     ProductStatus? Status,
     Guid? CategoryId,
     bool SelectAllMatching,
-    bool ExportEntireCatalog);
+    bool ExportEntireCatalog,
+    Guid? CollectionId = null,
+    IReadOnlyList<Guid>? RecordIds = null);
 
 // ---------- Parsed package (shared shape for both writing and reading a .hambox file, and for
 // parsing a single-entity xlsx/csv upload) ----------
@@ -47,14 +52,28 @@ public sealed record ParsedCategoryRow(
     int RowNumber, string Slug, string NameEn, string? NameAr, string? ParentSlug, bool? IsActive, int? SortOrder,
     string? Status = null, string? DescriptionEn = null, string? DescriptionAr = null,
     IReadOnlyList<string>? FilterGroups = null, IReadOnlyList<string>? ExcludedFilterGroups = null,
-    IReadOnlyList<string>? ClearFields = null);
+    IReadOnlyList<string>? ClearFields = null, string? ParseError = null)
+{
+    /// <summary>The category's own filter list after the import, worked out by <see cref="CatalogImportMatcher"/>; null when it inherits.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<CategoryFilterInput>? FilterList { get; init; }
+}
 
 /// <summary>
-/// A collection has no slug (internal-only, no URL) — dedupe/matching uses <c>Name</c> +
-/// <c>ParentName</c> instead (see <see cref="CatalogDedupeKeys.Collection"/>).
+/// A collection has no slug (internal-only, no URL): it is matched by its <c>Key</c> when that is one our export wrote, else by
+/// <c>Name</c> under its parent (see <see cref="InternalCategoryMatcher"/>). A key we do not know only links rows of the same file.
 /// </summary>
 public sealed record ParsedCollectionRow(
-    int RowNumber, string Name, string? Description, string? Color, string? Icon, string? ParentName, int? SortOrder);
+    int RowNumber, string Name, string? Description, string? Color, string? Icon, string? ParentName, int? SortOrder,
+    string? Key = null, string? ParentKey = null, IReadOnlyList<string>? ClearFields = null, string? ParseError = null)
+{
+    /// <summary>What <see cref="CatalogImportMatcher"/> found this category, and the parent it ends up under, to be.</summary>
+    [JsonIgnore]
+    public string? Token { get; init; }
+
+    [JsonIgnore]
+    public string? ParentToken { get; init; }
+}
 
 /// <summary>
 /// <see cref="Price"/> is nullable — a blank cell means "not provided" (defaults to 0 on create, or

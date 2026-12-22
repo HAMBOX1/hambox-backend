@@ -14,6 +14,11 @@ internal static class ClientSheetsWriter
     public static readonly string[] CategoryHeaders =
         ["NameEN", "DescriptionEN", "Status", "CategoryType", "ParentCategoryKey", "FilterGroups", "ExcludedFilterGroups", "Slug", "NameAR", "DescriptionAR", "CategoryKey", "SortOrder"];
 
+    /// <summary>The admin-only internal categories have a sheet of their own: the Categories sheet has no colour or icon column.</summary>
+    public const string InternalCategoriesSheet = "Internal Categories";
+
+    public static readonly string[] InternalCategoryHeaders = ["Key", "Name", "Description", "Color", "Icon", "Parent", "SortOrder", "ClearFields"];
+
     public static readonly string[] ProductHeaders =
         ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "NameAR", "DescriptionAR", "AdditionalDescriptionAR", "VariantOptions", "Operation", "GroupRules", "SortOrder", "ClearFields", "ReplaceOptions", "OwnFields"];
 
@@ -42,7 +47,7 @@ internal static class ClientSheetsWriter
 
     public static bool Handles(CatalogImportEntityType entityType) =>
         entityType is CatalogImportEntityType.Categories or CatalogImportEntityType.Products
-            or CatalogImportEntityType.Pricing or CatalogImportEntityType.Codes;
+            or CatalogImportEntityType.Collections or CatalogImportEntityType.Pricing or CatalogImportEntityType.Codes;
 
     public static byte[] Template(CatalogImportEntityType entityType, CatalogImportLookups lookups)
     {
@@ -50,11 +55,8 @@ internal static class ClientSheetsWriter
         switch (entityType)
         {
             case CatalogImportEntityType.Categories:
-                var categories = Header(workbook.Worksheets.Add("Categories"), CategoryHeaders);
-                Dropdown(categories, 3, CategoryStatuses);
-                Dropdown(categories, 4, CategoryTypes);
-                Instructions(workbook, CategoryNotes);
-                break;
+            case CatalogImportEntityType.Collections:
+                return Sheet(entityType, ParsedCatalogPackage.Empty);
             case CatalogImportEntityType.Products:
                 var products = Header(workbook.Worksheets.Add("Products"), ProductHeaders);
                 Dropdown(products, 4, lookups.ProductStatuses);
@@ -84,6 +86,36 @@ internal static class ClientSheetsWriter
     }
 
     // ---------- export ----------
+
+    /// <summary>One kind of record on its own: the same sheet as its template, filled in.</summary>
+    public static byte[] Sheet(CatalogImportEntityType entityType, ParsedCatalogPackage package)
+    {
+        using var workbook = new XLWorkbook();
+        if (entityType == CatalogImportEntityType.Collections)
+        {
+            var sheet = Header(workbook.Worksheets.Add(InternalCategoriesSheet), InternalCategoryHeaders);
+            for (var i = 0; i < package.Collections.Count; i++)
+            {
+                var c = package.Collections[i];
+                WriteRow(sheet, i + 2, [c.Key ?? string.Empty, c.Name, c.Description ?? string.Empty, InternalCategoryColors.ToSheet(c.Color) ?? string.Empty, c.Icon ?? string.Empty, c.ParentName ?? string.Empty]);
+                sheet.Cell(i + 2, 7).Value = c.SortOrder;
+            }
+
+            Dropdown(sheet, 4, InternalCategoryColors.Labels, strict: false); // a hex colour may be typed instead
+            Finish(sheet);
+            Instructions(workbook, InternalCategoryNotes);
+        }
+        else
+        {
+            var sheet = Header(workbook.Worksheets.Add("Categories"), CategoryHeaders);
+            WriteCategories(sheet, package);
+            Dropdown(sheet, 3, CategoryStatuses);
+            Dropdown(sheet, 4, CategoryTypes);
+            Instructions(workbook, CategoryNotes);
+        }
+
+        return Save(workbook);
+    }
 
     public static byte[] Workbook(ParsedCatalogPackage package)
     {
@@ -158,8 +190,8 @@ internal static class ClientSheetsWriter
             sheet.Cell(row, 2).Value = c.Description ?? string.Empty;
             sheet.Cell(row, 3).Value = "Active";
             sheet.Cell(row, 4).Value = "Internal";
-            sheet.Cell(row, 5).Value = c.ParentName is null ? string.Empty : InternalKey(c.ParentName);
-            sheet.Cell(row, 11).Value = InternalKey(c.Name);
+            sheet.Cell(row, 5).Value = c.ParentKey ?? (c.ParentName is null ? string.Empty : InternalKey(c.ParentName));
+            sheet.Cell(row, 11).Value = c.Key ?? InternalKey(c.Name);
             sheet.Cell(row, 12).Value = c.SortOrder;
         }
 
@@ -413,8 +445,12 @@ internal static class ClientSheetsWriter
         }
     }
 
-    private static void Dropdown(IXLWorksheet sheet, int column, IEnumerable<string> values) =>
-        sheet.Range(2, column, DropdownLastRow, column).CreateDataValidation().List(Quoted(values), true);
+    private static void Dropdown(IXLWorksheet sheet, int column, IEnumerable<string> values, bool strict = true)
+    {
+        var validation = sheet.Range(2, column, DropdownLastRow, column).CreateDataValidation();
+        validation.List(Quoted(values), true);
+        validation.ShowErrorMessage = strict;
+    }
 
     // A literal list source must be a quoted string or Excel rejects the file as corrupt.
     private static string Quoted(IEnumerable<string> values) => $"\"{string.Join(",", values)}\"";
@@ -458,7 +494,20 @@ internal static class ClientSheetsWriter
         ("NameAR", "No", "Category name in Arabic."),
         ("DescriptionAR", "No", "Arabic description."),
         ("CategoryKey", "No", "A key of your own that other rows use in ParentCategoryKey. Only needs to be unique inside this file. Our export writes the slug here, so it also finds an existing category when Slug and NameEN are blank."),
-        ("SortOrder", "No", "Position among its siblings."),
+        ("SortOrder", "No", "Position among its siblings: a whole number, smallest first."),
+        ("ClearFields", "No", "Add this column to empty something: ParentCategoryKey, DescriptionEN, DescriptionAR, FilterGroups or ExcludedFilterGroups, separated by ';'. A blank cell otherwise keeps what is there."),
+    ];
+
+    private static readonly (string, string, string)[] InternalCategoryNotes =
+    [
+        ("Key", "No", "Identifies the category. Our export writes it: keep it, and the row can be renamed or moved. For a new category leave it blank, or type a key of your own for other rows of this file to use in Parent."),
+        ("Name", "New rows", "The category's name. Internal categories are for the admin only and are never shown to customers."),
+        ("Description", "No", "An internal note about what it is for."),
+        ("Color", "No", $"One of {string.Join(", ", InternalCategoryColors.Labels)}, or a hex colour such as #22C55E."),
+        ("Icon", "No", "A PrimeIcons class name, e.g. pi pi-star."),
+        ("Parent", "No", "The parent's name, its path (Suppliers > Bamboo) or its Key. Blank keeps the current parent; a new category goes to the top level."),
+        ("SortOrder", "No", "Position among its siblings: a whole number, smallest first."),
+        ("ClearFields", "No", "Fields to empty, separated by ';': Parent, Description, Color or Icon. A blank cell otherwise keeps what is there."),
     ];
 
     private static readonly (string, string, string)[] ProductNotes =

@@ -38,12 +38,13 @@ internal static class CatalogImportExportEndpoints
         group.MapPost("/export", async (
             [FromBody] ExportCatalogRequest body,
             ISender sender) => await Send(sender, new ExportCatalogCommand(
-                new CatalogExportScope(body.ProductIds, body.SearchTerm, body.Status, body.CategoryId, body.SelectAllMatching, body.ExportEntireCatalog),
+                new CatalogExportScope(body.ProductIds, body.SearchTerm, body.Status, body.CategoryId, body.SelectAllMatching, body.ExportEntireCatalog, body.CollectionId, body.RecordIds),
                 body.Format,
                 body.Options,
                 body.EncryptCodes,
                 body.PasswordProtectPackage,
-                body.PackagePassword)))
+                body.PackagePassword,
+                body.EntityType)))
             .WithName("ExportCatalog")
             .RequirePermission(PermissionConstants.Catalog.Products.Export);
 
@@ -167,7 +168,10 @@ internal sealed record ExportCatalogRequest(
     CatalogPackageOptions Options,
     bool EncryptCodes,
     bool PasswordProtectPackage,
-    string? PackagePassword);
+    string? PackagePassword,
+    CatalogImportEntityType EntityType = CatalogImportEntityType.FullPackage,
+    Guid? CollectionId = null,
+    IReadOnlyList<Guid>? RecordIds = null);
 
 internal sealed record ValidateCatalogImportRequest(
     string? PackagePassword,
