@@ -57,16 +57,18 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
         // Drafts, inactive and archived products are admin-only: customers, and staff looking at the store, only get what is on sale,
         // by the same rules as the filter panel. The admin list keeps the exact category and any status.
         IQueryable<Product> query;
+        StorefrontFilterContext? storefront = null;
         if (!IsStaff || request.Storefront)
         {
             var selection = new StorefrontSelection(
                 request.SearchTerm,
                 request.CategoryIds is { Count: > 0 } several ? several : request.CategoryId is { } one ? [one] : null,
                 request.AttributeFilters, request.MinPrice, request.MaxPrice, request.InStockOnly, request.Section);
-            query = (await StorefrontFilterContext.CreateAsync(
+            storefront = await StorefrontFilterContext.CreateAsync(
                 _dbContext, selection,
                 (products, token) => PurchasableVariants.FindAsync(_dbContext, _inventoryEngine, _fulfillmentRouter, products, token),
-                cancellationToken)).Products();
+                cancellationToken);
+            query = storefront.Products();
             if (request.CollectionId is { } collection)
             {
                 // A home page section can list a collection's products.
@@ -257,6 +259,11 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
                 VariantCount = variantCountByProduct.GetValueOrDefault(p.Id, 0),
             })
             .ToList();
+
+        if (storefront is not null && await storefront.MatchingVariantsAsync(productIds, cancellationToken) is { } matching)
+        {
+            products = products.Select(p => p with { MatchingVariantIds = matching[p.Id].ToList() }).ToList();
+        }
 
         // "Starting from" price for products fulfilled (fully or partly) by automated suppliers — the
         // cheapest eligible supplier's price (via EffectivePriceResolver's same fallback chain) across

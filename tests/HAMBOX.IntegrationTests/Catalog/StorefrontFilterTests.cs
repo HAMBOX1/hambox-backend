@@ -160,6 +160,22 @@ public sealed class StorefrontFilterTests(CatalogImportHarness harness) : IClass
     }
 
     [Fact]
+    public async Task TheVariantsThatAnswer_AreNamed_SoACardQuotesTheirPrice()
+    {
+        await using var db = harness.NewContext();
+        var ultimate = await db.Products.SingleAsync(p => p.NameEn == "Ultimate");
+        async Task<decimal?[]?> PricesAsync(StorefrontSelection selection)
+        {
+            var found = await (await StorefrontFilterContext.CreateAsync(db, selection, null, default)).MatchingVariantsAsync([ultimate.Id], default);
+            return found is null ? null : await db.ProductVariants.Where(v => found[ultimate.Id].Contains(v.Id)).Select(v => v.PriceOverride).ToArrayAsync();
+        }
+
+        Assert.Equal([120m], await PricesAsync(new(CategoryIds: In("Xbox Game Pass"), Attributes: Pick(("duration", "12-months")))));
+        Assert.Equal([15m], await PricesAsync(new(MaxPrice: 20)));
+        Assert.Null(await PricesAsync(new(CategoryIds: In("Xbox Game Pass")))); // nothing asked of its variants: its usual price
+    }
+
+    [Fact]
     public async Task ValuesOfOneFilterAreAlternatives_AndFiltersAddUp()
     {
         Assert.Equal(["Forza", "Halo"], await FoundAsync(new(CategoryIds: In("Xbox Games"), Attributes: Pick(("genre", "action,racing")))));

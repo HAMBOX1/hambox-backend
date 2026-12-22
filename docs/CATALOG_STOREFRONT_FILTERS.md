@@ -10,6 +10,8 @@ What a customer sees in the filter panel of the store, and which admin setting d
 - Choosing a category **and** one under it means the one under it.
 - Choices about variants (region, duration, price, in stock) must all be true of **one** published variant. A product with
   "US, 1 month" and "Global, 12 months" does not match "US + 12 months".
+- Under such a choice the card quotes the price of the variants that answer it (`matchingVariantIds`): "12 months" shows the
+  12-month price. Sorting by price still goes by the product's own price.
 - A count is the number of products left if that value were chosen, with every other filter applied and the filter's own
   choices set aside, so alternatives keep their numbers.
 - A filter that stops applying (its category was removed, its condition is no longer met) is hidden **and** its choice is

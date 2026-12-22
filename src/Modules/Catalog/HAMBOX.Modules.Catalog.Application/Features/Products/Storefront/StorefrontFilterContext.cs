@@ -144,6 +144,16 @@ internal sealed class StorefrontFilterContext
     public IQueryable<Product> Products() => Offers.Apply(InView());
 
     /// <summary>
+    /// Which variants of these products answer the choices, so a card can quote the price of what was asked for. Null when nothing
+    /// was asked of the variants.
+    /// </summary>
+    public async Task<ILookup<Guid, Guid>?> MatchingVariantsAsync(IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken) =>
+        Offers.IsOpen
+            ? null
+            : (await Offers.Variants().Where(v => productIds.Contains(v.ProductId)).Select(v => new { v.ProductId, v.Id }).ToListAsync(cancellationToken))
+                .ToLookup(v => v.ProductId, v => v.Id);
+
+    /// <summary>
     /// Drops the choices that no longer apply: a filter that is not on the list here, whose condition is no longer met, or that
     /// nothing here uses. Dropping one can close another, so it goes on until nothing changes.
     /// </summary>

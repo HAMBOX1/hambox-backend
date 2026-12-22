@@ -40,6 +40,7 @@ namespace HAMBOX.Modules.Catalog.Application.Contracts;
 /// <param name="CategoryDescriptionHtml">The primary category's own customer-facing instructions (set via the admin category form's "Customer instructions" field), if any — shown alongside this product's details. Populated on detail reads only.</param>
 /// <param name="IsParentProduct">True when the admin marked this product as a parent: the storefront shows its lowest variant price and an "Explore options" button instead of its own price, stock and Add to cart.</param>
 /// <param name="RepresentativeSku">The lowest-<c>SortOrder</c> non-deleted variant's SKU, for display only (there is no "default variant" concept) — null if the product has no variants. Admin-only, like <see cref="PriceTiers"/>; populated on list reads.</param>
+/// <param name="MatchingVariantIds">Storefront list only: the variants that answer the customer's filters, whose price the card shows. Null when no filter asks anything of the variants.</param>
 public sealed record ProductDto(
     Guid Id,
     string NameAr,
@@ -79,7 +80,8 @@ public sealed record ProductDto(
     string? BadgeColor = null,
     bool IsParentProduct = false,
     string? AdditionalDescriptionEn = null,
-    string? AdditionalDescriptionAr = null);
+    string? AdditionalDescriptionAr = null,
+    IReadOnlyList<Guid>? MatchingVariantIds = null);
 
 /// <summary>
 /// Admin-only price overview across a product's variants (min–max; equal when there is a single price) so the
