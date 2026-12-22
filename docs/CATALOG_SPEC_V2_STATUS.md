@@ -20,7 +20,7 @@ nothing here is deployed until it says so.
 | 2 | A name typed on a Variant row is ignored without a warning until variants have their own names | Open |
 | 2 | Variant's own names, categories, filters; inheritance; Detach / Attach / Split / Consolidate | Not started |
 | 4 | Bulk Edit for Products and Variants with preview | Not started |
-| 4 | Change History, Import History, undo and restore | Not started |
+| 4 | Change History, Import History, undo and restore | Done in code, not deployed. See CATALOG_CHANGE_HISTORY.md. Navigation has no stored settings yet, so it has no history |
 | 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Partly: import keeps blanks and applies order |
 | 6 | Filter Lists & Order Excel round trip | Not started |
 | 7–8 | Storefront filter logic and experience | Not started |

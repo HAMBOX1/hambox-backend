@@ -10,6 +10,9 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.History;
 
 internal sealed class CatalogHistoryReader(CatalogDbContext db, IUserDirectory users, ICurrentUserPermissions permissions) : ICatalogHistoryReader
 {
+    /// <summary>Products and categories are kept when deleted, so the database calls it an update. To a person it is a deletion.</summary>
+    private const string SoftDeleted = "\"IsDeleted\":true";
+
     public async Task<PagedResult<CatalogOperationDto>> ListAsync(CatalogHistoryFilter filter, Guid? operationId, CancellationToken cancellationToken)
     {
         var page = Math.Max(1, filter.Page);
@@ -56,7 +59,8 @@ internal sealed class CatalogHistoryReader(CatalogDbContext db, IUserDirectory u
         var rows = await query.OrderByDescending(o => o.OccurredOnUtc).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
         var ids = rows.ConvertAll(o => o.Id);
         var counts = (await db.CatalogChanges.AsNoTracking().Where(c => ids.Contains(c.OperationId))
-            .GroupBy(c => new { c.OperationId, c.Kind }).Select(g => new { g.Key.OperationId, g.Key.Kind, Count = g.Count() }).ToListAsync(cancellationToken))
+            .GroupBy(c => new { c.OperationId, Kind = c.Kind == CatalogChangeKind.Updated && c.AfterJson!.Contains(SoftDeleted) ? CatalogChangeKind.Deleted : c.Kind })
+            .Select(g => new { g.Key.OperationId, g.Key.Kind, Count = g.Count() }).ToListAsync(cancellationToken))
             .ToDictionary(c => (c.OperationId, c.Kind), c => c.Count);
         var roots = (await db.CatalogChanges.AsNoTracking().Where(c => ids.Contains(c.OperationId))
             .GroupBy(c => new { c.OperationId, c.RootId }).Select(g => new { g.Key.OperationId, Label = g.Max(c => c.RootLabel)! }).ToListAsync(cancellationToken))
@@ -102,7 +106,8 @@ internal sealed class CatalogHistoryReader(CatalogDbContext db, IUserDirectory u
             db, permissions, fields.SelectMany(f => f.SelectMany(x => new[] { (x.Type, x.Name, x.Before), (x.Type, x.Name, x.After) })), cancellationToken);
         return new PagedResult<CatalogChangeDto>(
             rows.Zip(fields).Select(x => new CatalogChangeDto(
-                x.First.Id, x.First.RootType, x.First.RootId, x.First.RootLabel, x.First.EntityType, x.First.Label, x.First.Kind,
+                x.First.Id, x.First.RootType, x.First.RootId, x.First.RootLabel, x.First.EntityType, x.First.Label,
+                x.First.Kind == CatalogChangeKind.Updated && x.First.AfterJson!.Contains(SoftDeleted, StringComparison.Ordinal) ? CatalogChangeKind.Deleted : x.First.Kind,
                 x.Second.ConvertAll(f => new CatalogChangeFieldDto(f.Name, names.Show(f.Type, f.Name, f.Before), names.Show(f.Type, f.Name, f.After))))).ToList(),
             page, pageSize, total);
     }

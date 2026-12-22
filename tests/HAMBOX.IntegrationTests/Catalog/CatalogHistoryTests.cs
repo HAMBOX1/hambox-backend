@@ -186,6 +186,11 @@ public sealed class CatalogHistoryTests(CatalogImportHarness harness, ITestOutpu
         Assert.Contains(new CatalogChangeFieldDto("CostPrice", null, "4.00"), open);
         var closed = (await CatalogImportHarness.Reader(db, false).ChangesAsync(edit.Id, null, 1, 50, CancellationToken.None)).Items.SelectMany(c => c.Fields);
         Assert.Contains(new CatalogChangeFieldDto("CostPrice", null, "•••"), closed);
+
+        var deleted = await EditAsync(a, (_, v) => v.SoftDelete());
+        var counts = (await CatalogImportHarness.Reader(db, true).ListAsync(new(null, null, null, null, null, null, 1, 1), deleted.Id, CancellationToken.None)).Items.Single();
+        Assert.Equal((0, 1), (counts.UpdatedCount, counts.DeletedCount));
+        Assert.Equal(CatalogChangeKind.Deleted, (await CatalogImportHarness.Reader(db, true).ChangesAsync(deleted.Id, null, 1, 5, CancellationToken.None)).Items.Single().Kind);
     }
 
     // ---------- restoring ----------

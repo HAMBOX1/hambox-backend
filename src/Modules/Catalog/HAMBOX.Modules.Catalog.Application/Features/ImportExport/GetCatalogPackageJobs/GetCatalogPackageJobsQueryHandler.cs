@@ -1,3 +1,4 @@
+using HAMBOX.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.SharedKernel.Results;
 using MediatR;
@@ -5,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport.GetCatalogPackageJobs;
 
-internal sealed class GetCatalogPackageJobsQueryHandler(ICatalogDbContext dbContext)
+internal sealed class GetCatalogPackageJobsQueryHandler(ICatalogDbContext dbContext, IUserDirectory users)
     : IRequestHandler<GetCatalogPackageJobsQuery, Result<PagedResult<CatalogPackageJobDto>>>
 {
     public async Task<Result<PagedResult<CatalogPackageJobDto>>> Handle(
@@ -46,7 +47,11 @@ internal sealed class GetCatalogPackageJobsQueryHandler(ICatalogDbContext dbCont
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        var items = rows.Select(CatalogPackageJobMapper.ToDto).ToList();
+        // The job stores who started it as an id; the list is read by people.
+        var names = await users.GetDisplayNamesAsync(
+            rows.Where(j => j.CreatedBy is not null).Select(j => j.CreatedBy!).Distinct().ToList(), cancellationToken);
+        var items = rows.Select(CatalogPackageJobMapper.ToDto)
+            .Select(j => j.CreatedBy is { } id && names.TryGetValue(id, out var name) ? j with { CreatedBy = name } : j).ToList();
 
         return Result.Success(new PagedResult<CatalogPackageJobDto>(items, page, pageSize, total));
     }
