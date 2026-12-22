@@ -17,9 +17,10 @@ nothing here is deployed until it says so.
 | 3 | Return the persisted SKU and an outcome per row in the import result | Not started (counts, errors and new groups are returned) |
 | 3 | Conditional option groups, same value in two groups, labels round trip | Done |
 | 2 | Move variants to a new or existing parent through Excel, keeping codes, prices, instructions, supplier links and carts | Done |
-| 2 | A name typed on a Variant row is ignored without a warning until variants have their own names | Open |
-| 2 | Variant's own names, categories, filters; inheritance; Detach / Attach / Split / Consolidate | Not started |
-| 4 | Bulk Edit for Products and Variants with preview | Mostly done, deployed 2026-12-22. See CATALOG_BULK_EDIT.md. Missing: fields variants have no storage for (own names, categories, filters, images, limits), options, images, supplier links, promotions, inherit for categories and filters, restoring an archived variant as a draft |
+| 2 | A name typed on a Variant row counts when `OwnFields` lists it; otherwise the import says it was not saved | Done, not deployed |
+| 2 | Variant's own names, descriptions, main picture, categories, internal categories, filters and limits; inherit, override, inherit again (dialog, Excel, Bulk Edit) | Mostly done, not deployed. See CATALOG_VARIANTS.md. Missing: a gallery per variant, own promotions, filter values and limits in Excel (section 6), showing the affected variants before a product is edited |
+| 2 | Detach / Attach / Move / Split / Consolidate with preview, collisions, one history entry and undo; old links lead to the new product | Done, not deployed |
+| 4 | Bulk Edit for Products and Variants with preview | Mostly done, deployed 2026-12-22. See CATALOG_BULK_EDIT.md. Variants' own names, descriptions, categories, filters and limits, and inheriting them again: done with section 2, not deployed. Missing: images, supplier links, promotions, restoring an archived variant as a draft |
 | 4 | Change History, Import History, undo and restore | Mostly done, deployed 2026-12-22. See CATALOG_CHANGE_HISTORY.md. Missing: supplier links edited by hand, navigation (no stored settings yet), a history link on the filter and internal category pages, comparing the previous and current workbook |
 | 3 | Warn when a sheet has a column that is not used (a price column in the Products sheet is ignored; prices go in the Pricing sheet) | Done for the client's sheets, deployed 2026-12-22 |
 | 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Partly: import keeps blanks and applies order |
@@ -37,12 +38,12 @@ Tests are in `tests/HAMBOX.IntegrationTests/Catalog/CatalogImportExecutionTests.
 | 1 | Update a parent without a duplicate | `ReimportingAProductThatAlreadyHasItsCategoriesAndOptions_Succeeds` |
 | 2–3 | Move the India variants, replace their options | `TheSpecsRegionExample_LeavesOnlyDurationOnTheNewParent` |
 | 4–5 | Ids, SKUs, codes, prices, supplier links kept on a move | `MovingAVariant_KeepsItsCodesAndPrices_AndMovesItsSupplierLinkInstructionsAndCarts`, `MovingAVariant_TakesItsSupplier_AndOnlyAMergeRetiresTheOldProductsOwnLink` |
-| 6 | Split and consolidate | Split by moving to a new parent: covered by 2–3. Dedicated operations: not started |
+| 6 | Split and consolidate | `CatalogStructureTests` (13), `VariantRelocationTests` (2) |
 | 7 | Same file twice | `ImportingTheSameNewSheetTwice_SecondTimeIsANoOp`, `ExportThenImportUnchanged_ChangesNothing` |
 | 8 | Blank cells keep values | `StatusOnlySheet_ChangesNothingButTheStatus`, `ACategorySheet_KeepsBlankCells_AppliesOrder_AndRefusesALoop` |
 | 9 | Invalid relations rejected, nothing partial | `InvalidRows_BlockTheWholeImportUnlessPartialIsApproved`, `AnOptionOfAConditionalGroup_NeedsTheOptionThatRevealsIt` |
-| 10 | English and Arabic variant names | Not started |
-| 11 | Orders, fulfilment and publication statuses kept | Statuses: covered. Orders are never written by the import; no dedicated test yet |
+| 10 | English and Arabic variant names | `AVariantRow_SavesContentOfItsOwn_RoundTrips_AndFollowsAgainWhenCleared`, `VariantContentTests` |
+| 11 | Orders, fulfilment and publication statuses kept | Statuses: covered. Orders on a structural move: `AMovedVariant_TakesItsOpenBusinessWithIt_AndLeavesHistoryAlone`. The import never writes orders; no dedicated test |
 | 12 | 10,000 rows | `TenThousandRows_ImportAndReimport` (create, unchanged, update) |
 
 Appendix B (filter configuration) and Appendix D (navigation): not started.
