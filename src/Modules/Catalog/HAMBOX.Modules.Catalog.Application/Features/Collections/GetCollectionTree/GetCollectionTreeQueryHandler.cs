@@ -39,6 +39,9 @@ internal sealed class GetCollectionTreeQueryHandler(ICatalogDbContext dbContext)
 
         var productCounts = await dbContext.ProductCollectionItems
             .AsNoTracking()
+            .Select(pc => new { pc.CollectionId, pc.ProductId })
+            .Union(dbContext.VariantCollectionItems.Join(
+                dbContext.ProductVariants.Where(v => !v.IsDeleted), vc => vc.VariantId, v => v.Id, (vc, v) => new { vc.CollectionId, v.ProductId }))
             .GroupBy(pc => pc.CollectionId)
             .Select(g => new { CollectionId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.CollectionId, g => g.Count, cancellationToken);

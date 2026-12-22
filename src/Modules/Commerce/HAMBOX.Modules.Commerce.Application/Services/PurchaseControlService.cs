@@ -1,4 +1,6 @@
 using HAMBOX.Application.Membership;
+using HAMBOX.Modules.Catalog.Application.Services;
+using HAMBOX.Modules.Catalog.Domain.Inventory;
 using HAMBOX.Modules.Catalog.Domain.Products;
 using HAMBOX.Modules.Commerce.Application.Abstractions;
 using HAMBOX.Modules.Commerce.Application.Errors;
@@ -18,7 +20,8 @@ namespace HAMBOX.Modules.Commerce.Application.Services;
 public sealed class PurchaseControlService(
     ICommerceDbContext commerceDb,
     HAMBOX.Application.Abstractions.IPlatformSettingsProvider? platformSettings = null,
-    IMembershipAccessProvider? membership = null)
+    IMembershipAccessProvider? membership = null,
+    HAMBOX.Modules.Catalog.Application.Abstractions.ICatalogDbContext? catalog = null)
 {
     /// <summary>This many orders (any state but cancelled/failed) created in the last hour trips the velocity flag.</summary>
     public const int VelocityOrdersPerHour = 5;
@@ -33,34 +36,39 @@ public sealed class PurchaseControlService(
         IReadOnlyDictionary<Guid, Product> products,
         CancellationToken cancellationToken)
     {
-        var requestedByProduct = items
-            .GroupBy(i => i.ProductId)
+        // A variant with limits of its own is counted by itself; all the others of a product count together against the product's.
+        var lines = items.ToList();
+        var own = await VariantsWithOwnLimitsAsync(lines.Select(i => i.ProductVariantId), cancellationToken);
+        var requestedByScope = lines
+            .GroupBy(i => (i.ProductId, VariantId: i.ProductVariantId is { } id && own.ContainsKey(id) ? i.ProductVariantId : null))
             .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
 
-        List<Guid>? dailyLimited = null;
+        List<(Guid ProductId, Guid? VariantId, int Limit)>? dailyLimited = null;
         bool? isMember = null;
 
-        foreach (var (productId, requested) in requestedByProduct)
+        foreach (var ((productId, variantId), requested) in requestedByScope)
         {
             if (!products.TryGetValue(productId, out var product))
             {
                 continue;
             }
 
+            var limits = VariantContent.Limits(variantId is { } id ? own[id] : null, product);
+
             // A product can exempt customers with an active membership (Elite) from its caps.
-            if (product.ExemptMembersFromPurchaseLimits && (isMember ??= await IsMemberAsync(userId, cancellationToken)))
+            if (limits.ExemptMembers && (isMember ??= await IsMemberAsync(userId, cancellationToken)))
             {
                 continue;
             }
 
-            if (product.MaxQuantityPerOrder is int perOrder && requested > perOrder)
+            if (limits.PerOrder is int perOrder && requested > perOrder)
             {
                 return Result.Failure(CommerceErrors.PurchaseLimitPerOrderExceeded(product.NameEn, perOrder));
             }
 
-            if (product.MaxQuantityPerUserPerDay is not null)
+            if (limits.PerUserPerDay is int perDay)
             {
-                (dailyLimited ??= []).Add(productId);
+                (dailyLimited ??= []).Add((productId, variantId, perDay));
             }
         }
 
@@ -70,8 +78,10 @@ public sealed class PurchaseControlService(
         }
 
         var since = DateTimeOffset.UtcNow.AddHours(-24);
+        var productIds = dailyLimited.Select(d => (Guid?)d.ProductId).Distinct().ToList();
+        var variantIds = dailyLimited.Where(d => d.VariantId is not null).Select(d => d.VariantId).ToList();
         var bought = await commerceDb.OrderItems
-            .Where(i => i.ProductId != null && dailyLimited.Contains(i.ProductId.Value))
+            .Where(i => productIds.Contains(i.ProductId) || variantIds.Contains(i.ProductVariantId))
             .Join(
                 commerceDb.Orders.Where(o => o.UserId == userId
                     && o.CreatedOnUtc >= since
@@ -80,17 +90,21 @@ public sealed class PurchaseControlService(
                     && o.PaymentStatus != PaymentStatus.Failed),
                 i => i.OrderId,
                 o => o.Id,
-                (i, o) => new { ProductId = i.ProductId!.Value, i.Quantity })
-            .GroupBy(x => x.ProductId)
-            .Select(g => new { ProductId = g.Key, Total = g.Sum(x => x.Quantity) })
-            .ToDictionaryAsync(x => x.ProductId, x => x.Total, cancellationToken);
+                (i, o) => new { i.ProductId, i.ProductVariantId, i.Quantity })
+            .GroupBy(x => new { x.ProductId, x.ProductVariantId })
+            .Select(g => new { g.Key.ProductId, g.Key.ProductVariantId, Total = g.Sum(x => x.Quantity) })
+            .ToListAsync(cancellationToken);
+        var ownBefore = await VariantsWithOwnLimitsAsync(bought.Select(b => b.ProductVariantId), cancellationToken);
 
-        foreach (var productId in dailyLimited)
+        foreach (var (productId, variantId, limit) in dailyLimited)
         {
             var product = products[productId];
-            var limit = product.MaxQuantityPerUserPerDay!.Value;
-            var alreadyBought = bought.GetValueOrDefault(productId);
-            if (alreadyBought + requestedByProduct[productId] > limit)
+            var alreadyBought = bought
+                .Where(b => variantId is not null
+                    ? b.ProductVariantId == variantId
+                    : b.ProductId == productId && !(b.ProductVariantId is { } id && ownBefore.ContainsKey(id)))
+                .Sum(b => b.Total);
+            if (alreadyBought + requestedByScope[(productId, variantId)] > limit)
             {
                 return Result.Failure(CommerceErrors.PurchaseLimitPerDayExceeded(product.NameEn, limit, alreadyBought));
             }
@@ -108,12 +122,17 @@ public sealed class PurchaseControlService(
         IReadOnlyDictionary<Guid, Product> products,
         CancellationToken cancellationToken)
     {
-        var isMember = order.Items.Any(i => i.ProductId is Guid pid && products.TryGetValue(pid, out var p) && p.RequiresManualReview && p.ExemptMembersFromPurchaseLimits)
-            && await IsMemberAsync(order.UserId, cancellationToken);
-        var sensitive = order.Items
-            .Where(i => i.ProductId is Guid pid && products.TryGetValue(pid, out var p) && p.RequiresManualReview
-                && !(isMember && p.ExemptMembersFromPurchaseLimits))
-            .Select(i => products[i.ProductId!.Value].NameEn)
+        var own = await VariantsWithOwnLimitsAsync(order.Items.Select(i => i.ProductVariantId), cancellationToken);
+        var reviewed = order.Items
+            .Where(i => i.ProductId is Guid pid && products.ContainsKey(pid))
+            .Select(i => (Product: products[i.ProductId!.Value], Limits: VariantContent.Limits(
+                i.ProductVariantId is { } id ? own.GetValueOrDefault(id) : null, products[i.ProductId!.Value])))
+            .Where(i => i.Limits.RequiresManualReview)
+            .ToList();
+        var isMember = reviewed.Exists(i => i.Limits.ExemptMembers) && await IsMemberAsync(order.UserId, cancellationToken);
+        var sensitive = reviewed
+            .Where(i => !(isMember && i.Limits.ExemptMembers))
+            .Select(i => i.Product.NameEn)
             .Distinct()
             .ToList();
 
@@ -166,6 +185,15 @@ public sealed class PurchaseControlService(
         }
 
         return reason;
+    }
+
+    private async Task<Dictionary<Guid, ProductVariant>> VariantsWithOwnLimitsAsync(
+        IEnumerable<Guid?> variantIds, CancellationToken cancellationToken)
+    {
+        var ids = variantIds.OfType<Guid>().Distinct().ToList();
+        return catalog is null || ids.Count == 0
+            ? []
+            : await catalog.ProductVariants.AsNoTracking().Where(v => v.HasOwnLimits && ids.Contains(v.Id)).ToDictionaryAsync(v => v.Id, cancellationToken);
     }
 
     /// <summary>True for a customer with an active, bought membership (a fallback to the free default plan is not one).</summary>

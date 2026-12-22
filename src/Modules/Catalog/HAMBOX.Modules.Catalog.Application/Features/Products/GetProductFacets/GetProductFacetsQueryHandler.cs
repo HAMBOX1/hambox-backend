@@ -156,7 +156,7 @@ internal sealed class GetProductFacetsQueryHandler(ICatalogDbContext db)
             request.AttributeFilters,
             excludeKey: groupKey);
 
-        var counts = await db.ProductFilterValues.AsNoTracking()
+        var counts = await ProductQueryFilters.FilterAnswers(db)
             .Where(pf => pf.FilterId == definition.Id && matchingProducts.Select(p => p.Id).Contains(pf.ProductId))
             .GroupBy(pf => pf.FilterValueId)
             .Select(g => new { ValueId = g.Key, Count = g.Select(x => x.ProductId).Distinct().Count() })

@@ -27,6 +27,7 @@ internal static class CommerceMapper
                 products.TryGetValue(item.ProductId, out var product);
                 var name = product?.NameEn ?? "Unknown Product";
                 string? variantSku = null;
+                string? ownImageUrl = null;
                 string? platform = null;
                 string? region = null;
                 string? edition = null;
@@ -37,6 +38,8 @@ internal static class CommerceMapper
                     if (variants.TryGetValue(variantId, out var variant))
                     {
                         variantSku = variant.Sku;
+                        name = variant.NameEn ?? name;
+                        ownImageUrl = variant.ImageUrl;
                     }
 
                     if (variantAttributes is not null &&
@@ -49,9 +52,9 @@ internal static class CommerceMapper
                     }
                 }
 
-                var imageUrl = imageUrls is not null && imageUrls.TryGetValue(item.ProductId, out var resolvedImageUrl)
+                var imageUrl = ownImageUrl ?? (imageUrls is not null && imageUrls.TryGetValue(item.ProductId, out var resolvedImageUrl)
                     ? resolvedImageUrl
-                    : null;
+                    : null);
 
                 return new CartItemDto(
                     item.ProductId,

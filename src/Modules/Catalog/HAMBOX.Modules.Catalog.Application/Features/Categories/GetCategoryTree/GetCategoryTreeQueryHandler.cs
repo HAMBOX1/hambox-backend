@@ -37,11 +37,21 @@ internal sealed class GetCategoryTreeQueryHandler(ICatalogDbContext dbContext)
             .Select(pc => new { pc.CategoryId, pc.ProductId })
             .ToListAsync(cancellationToken);
 
+        // A variant with a category of its own puts its product there too.
+        var variantLinks = await dbContext.ProductVariants
+            .AsNoTracking()
+            .Where(v => v.CategoryId != null && !v.IsDeleted)
+            .Select(v => new { CategoryId = v.CategoryId!.Value, v.ProductId })
+            .Union(dbContext.VariantCategories.Join(
+                dbContext.ProductVariants.Where(v => !v.IsDeleted), vc => vc.VariantId, v => v.Id, (vc, v) => new { vc.CategoryId, v.ProductId }))
+            .ToListAsync(cancellationToken);
+
         // A product counts once per category it's assigned to (primary or additional), so
         // browsing "any assigned category" and this admin tree count stay consistent.
         var productCounts = primaryLinks
             .Select(l => (l.CategoryId, l.ProductId))
             .Concat(additionalLinks.Select(l => (l.CategoryId, l.ProductId)))
+            .Concat(variantLinks.Select(l => (l.CategoryId, l.ProductId)))
             .GroupBy(l => l.CategoryId)
             .ToDictionary(g => g.Key, g => g.Select(l => l.ProductId).Distinct().Count());
 

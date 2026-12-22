@@ -124,6 +124,72 @@ public sealed class CatalogBulkEditTests(CatalogImportHarness harness, ITestOutp
         Assert.Contains(plan.Rows.Single(r => r.Id == seed.FollowsId).Notes, n => n.Code == "FollowsProduct");
     }
 
+    private async Task<ProductVariant> VariantAsync(Guid id)
+    {
+        await using var db = harness.NewContext();
+        return await db.ProductVariants.AsNoTracking().Include(v => v.Categories).Include(v => v.Collections).Include(v => v.Filters).Include(v => v.FilterValues).SingleAsync(v => v.Id == id);
+    }
+
+    private static BulkEditChange[] Content(Seeded seed) =>
+    [
+        new("name", BulkEditAction.Replace, Text: "Title", Key: "game"), new("descriptionEn", BulkEditAction.Set, Text: "New"), new("descriptionAr", BulkEditAction.Set, Text: "جديد"),
+        new("category", BulkEditAction.Set, Values: [seed.OtherCategoryId.ToString()]), new("additionalCategories", BulkEditAction.Add, Values: [seed.CategoryId.ToString()]),
+        new("internalCategories", BulkEditAction.Add, Values: [seed.OtherInternalId.ToString()]), new("filter", BulkEditAction.Add, Key: seed.FilterKey, Values: ["racing"]),
+        new("maxPerOrder", BulkEditAction.Set, 2m), new("manualReview", BulkEditAction.Set, Text: "true"),
+    ];
+
+    [Fact]
+    public async Task VariantsAlone_GetContentOfTheirOwn_FollowAgain_AndAreUndone()
+    {
+        var seed = await SeedAsync();
+        var untouched = await StateAsync(seed);
+        var request = Edit(seed, BulkEditScope.Variants, [.. Content(seed), new("variantDescriptionAr", BulkEditAction.Set, Text: "<p>ملاحظة</p>")]);
+        var plan = await harness.PreviewBulkEditAsync(request);
+        Assert.Contains(plan.Rows.Single(r => r.Id == seed.OwnId).Fields, f => f == new HAMBOX.Modules.Catalog.Application.Features.History.CatalogChangeFieldDto("VariantCollectionItem", null, $"Second {seed.Tag}"));
+        var run = await Completed(harness.RunBulkEditAsync(request, plan.Fingerprint));
+
+        var own = await VariantAsync(seed.OwnId);
+        Assert.Equal(($"Title {seed.Tag}", "New", "جديد", "<p>ملاحظة</p>", (Guid?)seed.OtherCategoryId), (own.NameEn, own.DescriptionEn, own.DescriptionAr, own.AdditionalDescriptionAr, own.CategoryId));
+        Assert.Null(own.NameAr); // nothing to replace in it
+        Assert.Equal([seed.CategoryId], own.Categories.Select(c => c.CategoryId));
+        Assert.Equal(new[] { seed.InternalId, seed.OtherInternalId }.Order(), own.Collections.Select(c => c.CollectionId).Order());
+        Assert.Equal((1, 2), (own.Filters.Count, own.FilterValues.Count));
+        Assert.Equal((true, 2, true), (own.HasOwnLimits, own.MaxQuantityPerOrder, own.RequiresManualReview));
+        var (product, _, _) = await ReadAsync(seed);
+        Assert.Equal(($"Game {seed.Tag}", "Description", seed.CategoryId, (int?)null), (product.NameEn, product.DescriptionEn, product.CategoryId, product.MaxQuantityPerOrder));
+
+        await Completed(harness.RunBulkEditAsync(Edit(seed, BulkEditScope.Variants,
+            [.. new[] { "name", "descriptionEn", "descriptionAr", "category", "additionalCategories", "internalCategories", "maxPerOrder" }.Select(f => new BulkEditChange(f, BulkEditAction.Inherit)),
+                new("filter", BulkEditAction.Inherit, Key: seed.FilterKey), new("variantDescriptionAr", BulkEditAction.Clear)])));
+        own = await VariantAsync(seed.OwnId);
+        Assert.Equal((null, null, null, null, null), (own.NameEn, own.DescriptionEn, own.DescriptionAr, own.AdditionalDescriptionAr, own.CategoryId));
+        Assert.Equal((false, false, false, 0, 0, 0), (own.HasOwnCategories, own.HasOwnCollections, own.HasOwnLimits, own.Categories.Count, own.Collections.Count, own.Filters.Count + own.FilterValues.Count));
+
+        await harness.RestoreAsync(new(run.OperationId!.Value));
+        Assert.Equal(untouched, await StateAsync(seed));
+    }
+
+    [Fact]
+    public async Task ProductsAndVariantsTogether_LeaveAFollowingVariantFollowing()
+    {
+        var seed = await SeedAsync();
+        await using (var db = harness.NewContext())
+        {
+            var variant = await db.ProductVariants.SingleAsync(v => v.Id == seed.OwnId);
+            variant.SetDescriptions("Mine", null);
+            variant.SetCollections([]);
+            await db.SaveChangesAsync();
+        }
+
+        await Completed(harness.RunBulkEditAsync(Edit(seed, BulkEditScope.Both, Content(seed))));
+        var follows = await VariantAsync(seed.FollowsId);
+        Assert.Equal((null, null, null, false, false, false, 0), (follows.NameEn, follows.DescriptionEn, follows.CategoryId, follows.HasOwnCategories, follows.HasOwnCollections, follows.HasOwnLimits, follows.Filters.Count));
+        var own = await VariantAsync(seed.OwnId);
+        Assert.Equal(("New", null, null), (own.DescriptionEn, own.DescriptionAr, own.CategoryId));
+        Assert.Equal([seed.OtherInternalId], own.Collections.Select(c => c.CollectionId));
+        Assert.Equal("New", (await ReadAsync(seed)).Product.DescriptionEn);
+    }
+
     [Fact]
     public async Task VariantsAlone_LeaveTheProductPrice_AndCanFollowItAgain()
     {

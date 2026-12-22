@@ -119,7 +119,16 @@ internal sealed class ExportCatalogJobHandler(
             .Include(p => p.Collections)
             .ToListAsync(ct);
 
+        var variants = options.IncludeVariants
+            ? await catalogDb.ProductVariants.AsNoTracking().AsSplitQuery()
+                .Where(v => productIds.Contains(v.ProductId))
+                .Include(v => v.SelectedOptions).Include(v => v.Categories).Include(v => v.Collections)
+                .ToListAsync(ct)
+            : [];
+
         var referencedCategoryIds = products.Select(p => p.CategoryId)
+            .Concat(variants.Where(v => v.CategoryId is not null).Select(v => v.CategoryId!.Value))
+            .Concat(variants.SelectMany(v => v.Categories.Select(c => c.CategoryId)))
             .Concat(products.SelectMany(p => p.AdditionalCategories.Select(ac => ac.CategoryId)))
             .ToHashSet();
 
@@ -165,7 +174,8 @@ internal sealed class ExportCatalogJobHandler(
                 own is null ? null : inherited.Except(own, StringComparer.OrdinalIgnoreCase).ToList());
         }).ToList();
 
-        var referencedCollectionIds = products.SelectMany(p => p.Collections.Select(pc => pc.CollectionId)).ToHashSet();
+        var referencedCollectionIds = products.SelectMany(p => p.Collections.Select(pc => pc.CollectionId))
+            .Concat(variants.SelectMany(v => v.Collections.Select(c => c.CollectionId))).ToHashSet();
 
         var allCollections = options.IncludeCollections
             ? await catalogDb.ProductCollections.AsNoTracking().ToListAsync(ct)
@@ -235,6 +245,21 @@ internal sealed class ExportCatalogJobHandler(
                 product.IsParentProduct));
         }
 
+        // What a variant says itself; a list whose names were left out of this export stays blank, never "none".
+        IReadOnlyList<string>? Names(bool own, IEnumerable<Guid> ids, IReadOnlyDictionary<Guid, string> names)
+        {
+            var all = ids.ToList();
+            return own && all.All(names.ContainsKey) ? all.Select(id => names[id]).ToList() : null;
+        }
+
+        ParsedVariantContent? Content(ProductVariant v) => ParsedVariantContent.OwnFieldsOf(v) is not { Count: > 0 } fields ? null : new(
+            v.NameEn, options.IncludeLocalization ? v.NameAr : null, v.DescriptionEn, options.IncludeLocalization ? v.DescriptionAr : null,
+            options.IncludeLocalization ? v.AdditionalDescriptionAr : null,
+            v.CategoryId is { } own ? categorySlugById.GetValueOrDefault(own) : null,
+            Names(v.HasOwnCategories, v.Categories.Select(c => c.CategoryId), categorySlugById),
+            Names(v.HasOwnCollections, v.Collections.Select(c => c.CollectionId), collectionNameById),
+            v.ImageUrl, fields);
+
         var optionGroupRows = new List<ParsedOptionGroupRow>();
         var optionRows = new List<ParsedOptionRow>();
         var variantRows = new List<ParsedVariantRow>();
@@ -265,11 +290,6 @@ internal sealed class ExportCatalogJobHandler(
                 }
             }
 
-            var variants = await catalogDb.ProductVariants.AsNoTracking()
-                .Where(v => productIds.Contains(v.ProductId))
-                .Include(v => v.SelectedOptions)
-                .ToListAsync(ct);
-
             var vIndex = 0;
             foreach (var variant in variants)
             {
@@ -292,7 +312,7 @@ internal sealed class ExportCatalogJobHandler(
                     vIndex, variant.Sku, productIdToParentKey.GetValueOrDefault(variant.ProductId, string.Empty),
                     variant.PriceOverride, variant.ComparePrice, variant.Status.ToString(), variant.LowStockThreshold,
                     variant.MembershipPlanId, selectedValues, variant.DescriptionHtml,
-                    CatalogImportOperation.Auto, false, variant.SortOrder, selectedPairs, null));
+                    CatalogImportOperation.Auto, false, variant.SortOrder, selectedPairs, null, null, Content(variant)));
                 priceRows.Add(new ParsedPriceRow(
                     vIndex, variant.Sku, "USD",
                     // What a variant costs is staff-only data: it travels only with the supplier/cost option, which needs ViewCosts.

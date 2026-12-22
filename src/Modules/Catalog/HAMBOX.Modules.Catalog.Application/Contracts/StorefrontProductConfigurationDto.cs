@@ -19,4 +19,10 @@ public sealed record StorefrontVariantDto(
     IReadOnlyList<Guid> OptionIds,
     bool IsCompleteCombination,
     string? DescriptionHtml = null,
-    bool ShowDescriptionInline = false);
+    bool ShowDescriptionInline = false,
+    string? DescriptionHtmlAr = null,
+    string? NameEn = null,
+    string? NameAr = null,
+    string? DescriptionEn = null,
+    string? DescriptionAr = null,
+    string? ImageUrl = null);

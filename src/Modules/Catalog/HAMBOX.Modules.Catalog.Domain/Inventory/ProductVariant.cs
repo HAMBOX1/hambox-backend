@@ -3,7 +3,7 @@ using HAMBOX.Modules.Catalog.Domain.Enums;
 
 namespace HAMBOX.Modules.Catalog.Domain.Inventory;
 
-public sealed class ProductVariant : AggregateRoot, IAuditable, ISoftDeletable
+public sealed partial class ProductVariant : AggregateRoot, IAuditable, ISoftDeletable
 {
     private readonly List<ProductVariantOption> _selectedOptions = [];
 
@@ -193,6 +193,12 @@ public sealed class ProductVariant : AggregateRoot, IAuditable, ISoftDeletable
     /// </summary>
     public void MoveToProduct(Guid productId, decimal? inheritedPrice, int sortOrder)
     {
+        if (ProductId != productId)
+        {
+            // A plan belongs to the product that is left.
+            PlanId = null;
+        }
+
         ProductId = productId;
         PriceOverride ??= inheritedPrice;
         SortOrder = sortOrder;

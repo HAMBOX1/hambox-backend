@@ -249,5 +249,10 @@ public sealed class ProductMergeTests : IAsyncLifetime
             Moved.Add((variantId, newProductId));
             return Task.CompletedTask;
         }
+
+        public Dictionary<Guid, ProductTerms> Terms { get; } = [];
+
+        public Task<IReadOnlyDictionary<Guid, ProductTerms>> GetTermsAsync(IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, ProductTerms>>(productIds.ToDictionary(id => id, id => Terms.GetValueOrDefault(id, ProductTerms.None)));
     }
 }

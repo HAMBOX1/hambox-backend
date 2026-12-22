@@ -2,7 +2,13 @@ using HAMBOX.Domain.Entities;
 
 namespace HAMBOX.Modules.Catalog.Domain.Inventory;
 
-public sealed class ProductVariantOption : Entity
+/// <summary>A row that is part of a variant and has no life without it.</summary>
+public interface IVariantPart
+{
+    Guid VariantId { get; }
+}
+
+public sealed class ProductVariantOption : Entity, IVariantPart
 {
     private ProductVariantOption()
     {

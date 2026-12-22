@@ -289,6 +289,10 @@ internal sealed class DuplicateProductVariantCommandHandler : IRequestHandler<Du
         var source = await _db.ProductVariants
             .AsNoTracking()
             .Include(v => v.SelectedOptions)
+            .Include(v => v.Categories)
+            .Include(v => v.Collections)
+            .Include(v => v.Filters)
+            .Include(v => v.FilterValues)
             .FirstOrDefaultAsync(v => v.Id == request.VariantId && !v.IsDeleted, cancellationToken);
 
         if (source is null)
@@ -343,6 +347,8 @@ internal sealed class DuplicateProductVariantCommandHandler : IRequestHandler<Du
             source.MemberPrice);
 
         duplicate.SetOptions(optionIds);
+        duplicate.CopyContentFrom(source);
+        duplicate.SetDescription(source.DescriptionHtml, source.ShowDescriptionInline);
         _db.ProductVariants.Add(duplicate);
 
         _db.InventoryAuditLogs.Add(InventoryAuditLog.Create(

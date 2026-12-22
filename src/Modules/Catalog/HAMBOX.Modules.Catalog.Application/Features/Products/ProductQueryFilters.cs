@@ -51,7 +51,8 @@ internal static class ProductQueryFilters
                 p.DescriptionAr.Contains(term) ||
                 p.DescriptionEn.Contains(term) ||
                 db.Categories.Any(c => c.Id == p.CategoryId && (c.NameEn.Contains(term) || c.NameAr.Contains(term))) ||
-                db.ProductVariants.Any(v => v.ProductId == p.Id && !v.IsDeleted && v.Sku.Contains(term)) ||
+                db.ProductVariants.Any(v => v.ProductId == p.Id && !v.IsDeleted &&
+                    (v.Sku.Contains(term) || v.NameEn!.Contains(term) || v.NameAr!.Contains(term))) ||
                 db.ProductOptionGroups.Any(g => g.ProductId == p.Id &&
                     (g.DisplayName.Contains(term) || g.Options.Any(o => o.Label.Contains(term) || o.Value.Contains(term)))));
         }
@@ -89,7 +90,27 @@ internal static class ProductQueryFilters
             query = query.Where(p => p.Status == status.Value);
         }
 
-        if (categoryScope is { Count: > 0 })
+        // A variant with a category of its own puts its product there; for customers, only while they can buy that variant.
+        var onSaleOnly = status == ProductStatus.Active;
+        if (categoryScope is { Count: > 0 } && db is not null)
+        {
+            query = query.Where(p =>
+                categoryScope.Contains(p.CategoryId) ||
+                p.AdditionalCategories.Any(pc => categoryScope.Contains(pc.CategoryId)) ||
+                db.ProductVariants.Any(v => v.ProductId == p.Id && !v.IsDeleted &&
+                    (!onSaleOnly || (v.Status == ProductVariantStatus.Active && v.IsVisible)) &&
+                    ((v.CategoryId != null && categoryScope.Contains(v.CategoryId.Value)) || v.Categories.Any(vc => categoryScope.Contains(vc.CategoryId)))));
+        }
+        else if (categoryId.HasValue && db is not null)
+        {
+            query = query.Where(p =>
+                p.CategoryId == categoryId.Value ||
+                p.AdditionalCategories.Any(pc => pc.CategoryId == categoryId.Value) ||
+                db.ProductVariants.Any(v => v.ProductId == p.Id && !v.IsDeleted &&
+                    (!onSaleOnly || (v.Status == ProductVariantStatus.Active && v.IsVisible)) &&
+                    (v.CategoryId == categoryId.Value || v.Categories.Any(vc => vc.CategoryId == categoryId.Value))));
+        }
+        else if (categoryScope is { Count: > 0 })
         {
             // A platform (a parent category) covers the categories under it.
             query = query.Where(p =>
@@ -107,7 +128,10 @@ internal static class ProductQueryFilters
         // storefront — this filter is only ever populated from the admin product list (GetProductsQuery).
         if (collectionId.HasValue)
         {
-            query = query.Where(p => p.Collections.Any(pc => pc.CollectionId == collectionId.Value));
+            query = db is null
+                ? query.Where(p => p.Collections.Any(pc => pc.CollectionId == collectionId.Value))
+                : query.Where(p => p.Collections.Any(pc => pc.CollectionId == collectionId.Value) ||
+                    db.ProductVariants.Any(v => v.ProductId == p.Id && !v.IsDeleted && v.Collections.Any(vc => vc.CollectionId == collectionId.Value)));
         }
 
         return query;
@@ -161,7 +185,7 @@ internal static class ProductQueryFilters
         IReadOnlyCollection<string> normalizedValues)
     {
         // Products tagged (by the admin) with a value of a custom filter that has this key.
-        var tagged = db.ProductFilterValues.AsNoTracking()
+        var tagged = FilterAnswers(db)
             .Join(
                 db.FilterDefinitions.AsNoTracking().Where(d => d.IsActive && d.Key == normalizedKey),
                 pf => pf.FilterId,
@@ -174,6 +198,30 @@ internal static class ProductQueryFilters
                 (pf, _) => pf.ProductId);
 
         return OptionGroupMatches(db, normalizedKey, normalizedValues).Union(tagged);
+    }
+
+    /// <summary>A custom-filter value that describes something a product sells.</summary>
+    internal sealed record FilterAnswer
+    {
+        public Guid ProductId { get; init; }
+        public Guid FilterId { get; init; }
+        public Guid FilterValueId { get; init; }
+    }
+
+    /// <summary>
+    /// What each product answers to the custom filters: a variant's own answer where it has one, and the product's for the variants
+    /// that follow it. When every variant on sale answers a filter itself, the product's own value describes nothing and is left out.
+    /// </summary>
+    public static IQueryable<FilterAnswer> FilterAnswers(ICatalogDbContext db)
+    {
+        var onSale = db.ProductVariants.AsNoTracking().Where(v => v.Status == ProductVariantStatus.Active && v.IsVisible && !v.IsDeleted);
+        var products = db.ProductFilterValues.AsNoTracking()
+            .Where(pf => !onSale.Any(v => v.ProductId == pf.ProductId)
+                || onSale.Any(v => v.ProductId == pf.ProductId && !db.VariantFilters.Any(f => f.VariantId == v.Id && f.FilterId == pf.FilterId)))
+            .Select(pf => new FilterAnswer { ProductId = pf.ProductId, FilterId = pf.FilterId, FilterValueId = pf.FilterValueId });
+        var variants = db.VariantFilterValues.AsNoTracking()
+            .Join(onSale, f => f.VariantId, v => v.Id, (f, v) => new FilterAnswer { ProductId = v.ProductId, FilterId = f.FilterId, FilterValueId = f.FilterValueId });
+        return products.Union(variants);
     }
 
     private static IQueryable<Guid> OptionGroupMatches(

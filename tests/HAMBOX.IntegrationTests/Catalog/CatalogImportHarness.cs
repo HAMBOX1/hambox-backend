@@ -223,6 +223,16 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         return await check.CatalogBulkEditRuns.AsNoTracking().SingleAsync(r => r.Id == run.Id);
     }
 
+    internal async Task<T> WithStructureAsync<T>(Func<HAMBOX.Modules.Catalog.Infrastructure.Structure.CatalogStructureEditor, Task<T>> act)
+    {
+        var operation = new CatalogOperationContext();
+        await using var suppliers = NewSuppliers();
+        await using var db = NewContext(operation);
+        return await act(new(
+            db, new CatalogSuppliersTransactionService(db, suppliers), new VariantSupplierLinkMover(suppliers, db, operation), Relocator, operation, new Admin(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<HAMBOX.Modules.Catalog.Infrastructure.Structure.CatalogStructureEditor>.Instance));
+    }
+
     internal BulkEditHandlers BulkEditHandlers(CatalogDbContext db, params string[] allowed) => new(
         db, new CatalogBulkEditor(db, new CatalogOperationContext(), new Only(allowed), RealClock), Reader(db, allowed.Contains("Catalog.Inventory.ViewCosts")),
         null!, new Admin(), new Only(allowed), RealClock);

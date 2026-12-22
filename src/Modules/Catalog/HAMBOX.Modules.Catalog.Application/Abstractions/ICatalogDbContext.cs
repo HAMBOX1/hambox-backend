@@ -46,6 +46,14 @@ public interface ICatalogDbContext
     /// </summary>
     DbSet<ProductCollectionItem> ProductCollectionItems { get; }
 
+    DbSet<HAMBOX.Modules.Catalog.Domain.Inventory.VariantCategory> VariantCategories { get; }
+
+    DbSet<HAMBOX.Modules.Catalog.Domain.Inventory.VariantCollectionItem> VariantCollectionItems { get; }
+
+    DbSet<HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilter> VariantFilters { get; }
+
+    DbSet<HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilterValue> VariantFilterValues { get; }
+
     /// <summary>
     /// Gets the product drafts database set.
     /// </summary>

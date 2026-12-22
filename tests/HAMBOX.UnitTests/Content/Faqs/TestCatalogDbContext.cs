@@ -21,6 +21,10 @@ namespace HAMBOX.UnitTests.Content.Faqs;
 public sealed class TestCatalogDbContext(DbContextOptions<TestCatalogDbContext> options)
     : DbContext(options), ICatalogDbContext
 {
+    public DbSet<HAMBOX.Modules.Catalog.Domain.Inventory.VariantCategory> VariantCategories => Set<HAMBOX.Modules.Catalog.Domain.Inventory.VariantCategory>();
+    public DbSet<HAMBOX.Modules.Catalog.Domain.Inventory.VariantCollectionItem> VariantCollectionItems => Set<HAMBOX.Modules.Catalog.Domain.Inventory.VariantCollectionItem>();
+    public DbSet<HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilter> VariantFilters => Set<HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilter>();
+    public DbSet<HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilterValue> VariantFilterValues => Set<HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilterValue>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductImage> ProductImages => Set<ProductImage>();
@@ -59,6 +63,10 @@ public sealed class TestCatalogDbContext(DbContextOptions<TestCatalogDbContext> 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<HAMBOX.Modules.Catalog.Domain.Inventory.VariantCategory>().HasKey(x => new { x.VariantId, x.CategoryId });
+        modelBuilder.Entity<HAMBOX.Modules.Catalog.Domain.Inventory.VariantCollectionItem>().HasKey(x => new { x.VariantId, x.CollectionId });
+        modelBuilder.Entity<HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilter>().HasKey(x => new { x.VariantId, x.FilterId });
+        modelBuilder.Entity<HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilterValue>().HasKey(x => new { x.VariantId, x.FilterValueId });
 
         // Faq tests only ever read Category/Product by Id — a bare key mapping is enough, and avoids
         // pulling in the real CatalogDbContext's encryption converters/precision config (Infrastructure

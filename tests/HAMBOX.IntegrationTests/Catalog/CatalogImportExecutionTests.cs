@@ -317,6 +317,73 @@ public sealed class CatalogImportExecutionTests(CatalogImportHarness harness, Xu
 
     // ---------- identity, moves, idempotency ----------
 
+    private async Task<ProductVariant> VariantAsync(Guid id)
+    {
+        await using var db = harness.NewContext();
+        return await db.ProductVariants.AsNoTracking().Include(v => v.Categories).Include(v => v.Collections).SingleAsync(v => v.Id == id);
+    }
+
+    [Fact]
+    public async Task AVariantRow_SavesContentOfItsOwn_RoundTrips_AndFollowsAgainWhenCleared()
+    {
+        var seed = await SeedAsync();
+        var first = await harness.ImportAsync(CatalogImportHarness.ProductSheet(Row(
+            ("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("NameEN", "Own name"), ("NameAR", "اسم خاص"), ("OwnFields", "NameEN; NameAR"),
+            ("DescriptionEN", "Own text"), ("PrimaryCategory", $"Second {seed.Tag}"), ("AdditionalDescriptionAR", "نص"),
+            ("InternalCategories", seed.Internal), ("MainImageRef", "/uploads/own.png"))));
+        first.AssertCompleted();
+        var own = await VariantAsync(seed.VariantIds[0]);
+        Assert.Equal(("Own name", "اسم خاص", "Own text", "<p>نص</p>", "/uploads/own.png"), (own.NameEn, own.NameAr, own.DescriptionEn, own.AdditionalDescriptionAr, own.ImageUrl));
+        Assert.NotNull(own.CategoryId);
+        Assert.False(own.HasOwnCollections); // the same list as its product's, so it goes on following it
+
+        // What the export writes changes nothing when it comes back, for the variant with its own content and the one without.
+        var before = await SnapshotAsync(seed);
+        var again = await harness.ImportAsync(await harness.ExportAsync(seed.ProductId));
+        again.AssertCompleted();
+        Assert.Equal(0, again.Report.UpdatedCount);
+        Assert.Equal(before, await SnapshotAsync(seed));
+        var kept = await VariantAsync(seed.VariantIds[0]);
+        Assert.Equal((own.NameEn, own.DescriptionEn, own.CategoryId, own.ImageUrl), (kept.NameEn, kept.DescriptionEn, kept.CategoryId, kept.ImageUrl));
+        var plain = await VariantAsync(seed.VariantIds[1]);
+        Assert.Equal((null, null, null, false), (plain.NameEn, plain.DescriptionEn, plain.CategoryId, plain.HasOwnCategories));
+
+        // "None" of its own is not the same as following.
+        (await harness.ImportAsync(CatalogImportHarness.ProductSheet(Row(
+            ("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("AdditionalCategories", "(none)"))))).AssertCompleted();
+        Assert.True((await VariantAsync(seed.VariantIds[0])).HasOwnCategories);
+        Assert.Equal(0, (await harness.ImportAsync(await harness.ExportAsync(seed.ProductId))).Report.UpdatedCount);
+
+        (await harness.ImportAsync(CatalogImportHarness.ProductSheet(Row(
+            ("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"),
+            ("ClearFields", "Name; Description; AdditionalDescription; PrimaryCategory; AdditionalCategories; MainImageRef"))))).AssertCompleted();
+        var cleared = await VariantAsync(seed.VariantIds[0]);
+        Assert.Equal((null, null, null, null, null, null), (cleared.NameEn, cleared.NameAr, cleared.DescriptionEn, cleared.AdditionalDescriptionAr, cleared.CategoryId, cleared.ImageUrl));
+        Assert.False(cleared.HasOwnCategories);
+    }
+
+    [Fact]
+    public async Task AVariantRow_ReportsUnknownCategories_AndANameItWillNotSave()
+    {
+        var seed = await SeedAsync();
+        var bad = await harness.ImportAsync(CatalogImportHarness.ProductSheet(Row(
+            ("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("PrimaryCategory", "Nowhere"), ("InternalCategories", "Nobody"))));
+        Assert.Contains("Nowhere", bad.Describe());
+        Assert.Contains("Nobody", bad.Describe());
+
+        var mapped = await harness.ImportAsync(
+            CatalogImportHarness.ProductSheet(Row(("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("PrimaryCategory", "Nowhere"))),
+            corrections: [new("Variant", "CategorySlug", "Nowhere", seed.SecondSlug, false)]);
+        mapped.AssertCompleted();
+        Assert.NotNull((await VariantAsync(seed.VariantIds[0])).CategoryId);
+
+        var renamed = await harness.ImportAsync(CatalogImportHarness.ProductSheet(Row(
+            ("SKU", seed.VariantSkus[1]), ("RecordType", "Variant"), ("NameEN", "Something else"), ("VariantOptions", "Duration=3 Months"))));
+        renamed.AssertCompleted();
+        Assert.Contains(renamed.Report.Warnings, w => w.Contains("OwnFields"));
+        Assert.Null((await VariantAsync(seed.VariantIds[1])).NameEn);
+    }
+
     [Fact]
     public async Task ExportThenImportUnchanged_ChangesNothing()
     {
@@ -860,5 +927,33 @@ public sealed class CatalogImportExecutionTests(CatalogImportHarness harness, Xu
         Assert.Equal(target.ProductId, (await check.ProductInstructions.SingleAsync(i => i.Id == instructionsId)).ProductId);
         Assert.Contains((variantId, target.ProductId), harness.Relocator.Moved);
         Assert.True(await check.InventoryAuditLogs.AnyAsync(l => l.VariantId == variantId && l.ProductId == target.ProductId));
+    }
+    /// <summary>The same promise the dashboard's move makes: a product that a sheet leaves empty leads to where its variants went.</summary>
+    [Fact]
+    public async Task MovingEveryVariantAway_LeadsOldLinksToTheNewProduct_OnlyWhenThereIsOne()
+    {
+        var seed = await SeedAsync();
+        var target = await SeedAsync();
+        Dictionary<string, string> Move(int index, string parent, string duration) => Row(
+            ("SKU", seed.VariantSkus[index]), ("RecordType", "Variant"), ("ParentSKU", parent), ("VariantOptions", $"Duration={duration}"), ("Operation", "Move"));
+        async Task<Guid?> LeadsToAsync(Guid product)
+        {
+            await using var db = harness.NewContext();
+            return (await db.Products.SingleAsync(p => p.Id == product)).MovedToProductId;
+        }
+
+        (await harness.ImportAsync(CatalogImportHarness.ProductSheet(Move(0, target.ParentSku, "24 Months")))).AssertCompleted();
+        if (seed.VariantIds.Length > 1)
+        {
+            Assert.Null(await LeadsToAsync(seed.ProductId)); // it still sells the others
+            (await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+                Enumerable.Range(1, seed.VariantIds.Length - 1).Select(i => Move(i, target.ParentSku, $"{30 + i} Months")).ToArray()))).AssertCompleted();
+        }
+
+        Assert.Equal(target.ProductId, await LeadsToAsync(seed.ProductId));
+
+        // One comes home: the product sells again, so its own link is its own.
+        (await harness.ImportAsync(CatalogImportHarness.ProductSheet(Move(0, seed.ParentSku, "24 Months")))).AssertCompleted();
+        Assert.Null(await LeadsToAsync(seed.ProductId));
     }
 }

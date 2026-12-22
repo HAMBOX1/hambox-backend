@@ -15,7 +15,7 @@ internal static class ClientSheetsWriter
         ["NameEN", "DescriptionEN", "Status", "CategoryType", "ParentCategoryKey", "FilterGroups", "ExcludedFilterGroups", "Slug", "NameAR", "DescriptionAR", "CategoryKey", "SortOrder"];
 
     public static readonly string[] ProductHeaders =
-        ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "NameAR", "DescriptionAR", "AdditionalDescriptionAR", "VariantOptions", "Operation", "GroupRules", "SortOrder", "ClearFields", "ReplaceOptions"];
+        ["SKU", "NameEN", "DescriptionEN", "Status", "RecordType", "ParentSKU", "VariantGroups", "AdditionalDescriptionEN", "PrimaryCategory", "AdditionalCategories", "InternalCategories", "MainImageRef", "NameAR", "DescriptionAR", "AdditionalDescriptionAR", "VariantOptions", "Operation", "GroupRules", "SortOrder", "ClearFields", "ReplaceOptions", "OwnFields"];
 
     public static readonly string[] OptionGroupHeaders =
         ["ProductImportKey", "GroupKey", "DisplayName", "DisplayNameAr", "ParentGroupKey", "SortOrder", "IsRequired"];
@@ -246,8 +246,18 @@ internal static class ClientSheetsWriter
                     variantNames[variant.Sku] = name;
                 }
 
+                var own = variant.Content ?? new ParsedVariantContent();
                 sheet.Cell(row, 1).Value = variant.Sku ?? string.Empty;
-                sheet.Cell(row, 2).Value = name;
+                sheet.Cell(row, 2).Value = own.NameEn ?? name;
+                sheet.Cell(row, 3).Value = own.DescriptionEn ?? string.Empty;
+                sheet.Cell(row, 9).Value = own.CategorySlug is { } ownCategory ? Path(ownCategory) : string.Empty;
+                sheet.Cell(row, 10).Value = OwnList(own.AdditionalCategorySlugs?.Select(Path));
+                sheet.Cell(row, 11).Value = OwnList(own.CollectionNames);
+                sheet.Cell(row, 12).Value = own.ImageUrl ?? string.Empty;
+                sheet.Cell(row, 13).Value = own.NameAr ?? string.Empty;
+                sheet.Cell(row, 14).Value = own.DescriptionAr ?? string.Empty;
+                sheet.Cell(row, 15).Value = own.AdditionalDescriptionAr ?? string.Empty;
+                sheet.Cell(row, 22).Value = string.Join("; ", own.OwnFields ?? []);
                 sheet.Cell(row, 4).Value = variant.Status ?? string.Empty;
                 sheet.Cell(row, 5).Value = "Variant";
                 sheet.Cell(row, 6).Value = parentCode;
@@ -263,6 +273,9 @@ internal static class ClientSheetsWriter
         Finish(sheet);
         return variantNames;
     }
+
+    private static string OwnList(IEnumerable<string>? items) =>
+        items is null ? string.Empty : string.Join("; ", items) is { Length: > 0 } text ? text : ParsedVariantContent.None;
 
     /// <summary>The display names (English and Arabic) and order of each product's option groups and options, which the Products sheet has no column for.</summary>
     private static void WriteOptionSheets(XLWorkbook workbook, ParsedCatalogPackage package)
@@ -451,23 +464,24 @@ internal static class ClientSheetsWriter
     private static readonly (string, string, string)[] ProductNotes =
     [
         ("SKU", "Yes", "Parent: any code of your own that its variants name in ParentSKU. Variant: the variant's real SKU."),
-        ("NameEN / NameAR", "Yes / No", "Parent: the product name. Variant: its name is built from its options, so this is only used to read them when VariantOptions is blank."),
-        ("DescriptionEN / DescriptionAR", "No", "Product description (parent rows)."),
+        ("NameEN / NameAR", "Yes / No", "Parent: the product name. Variant: its name is built from its options, and NameEN is used to read them when VariantOptions is blank; to give it a name of its own, list NameEN / NameAR in OwnFields."),
+        ("DescriptionEN / DescriptionAR", "No", "Product description. Variant: fill it only when this variant has a description of its own; blank follows the parent."),
         ("Status", "No", "Draft, Active, Inactive or Archived. Blank leaves it as it is. A new product is always created as Draft. An existing one can be made Active when it has an Active variant with a price."),
         ("RecordType", "Yes", "Parent (the product) or Variant (one sellable option combination)."),
         ("ParentSKU", "New variants", "The SKU of the parent this variant belongs to: a row of this file (in any order) or an existing product. May stay blank when updating an existing variant."),
         ("VariantGroups", "No", "Parent: the option groups, separated by commas (e.g. Duration, Region)."),
-        ("AdditionalDescriptionEN / AR", "No", "Parent: extra text under the description (plan details, restrictions). Variant: text shown with that option (English only)."),
+        ("AdditionalDescriptionEN / AR", "No", "Parent: extra text under the description (plan details, restrictions). Variant: text shown with that option."),
         ("PrimaryCategory", "Parents", "The category as a path of names, e.g. Xbox > Subscriptions > Game Pass. A category that does not exist is reported, and is created only if you approve it. Blank on an existing product leaves its category as it is."),
         ("AdditionalCategories", "No", "More category paths, separated by ';'."),
-        ("InternalCategories", "No", "Internal (admin-only) category names, separated by ';'. One that does not exist is reported, and is created only if you approve it. The list replaces the current one; blank leaves it as it is."),
-        ("MainImageRef", "No", "Reference to the main image. Images are not imported from a sheet: add them on the product page."),
+        ("InternalCategories", "No", "Internal (admin-only) category names, separated by ';'. One that does not exist is reported, and is created only if you approve it. The list replaces the current one; blank leaves it as it is. Variant (also for the two category columns above): fill it only when this variant differs from its parent; (none) means it is in none; blank changes nothing."),
+        ("MainImageRef", "No", "Parent: a reference only; add images on the product page. Variant: the address of a picture of its own (https://... or /uploads/...)."),
         ("VariantOptions", "No", "Variant: the option in each group, e.g. Duration=1 Month; Region=US. When blank the options are read from NameEN (Parent - 1 Month - US), which needs exactly one value per group."),
         ("Operation", "No", "Auto, Create, Update, Move, Replace or Skip; anything else is an error. Blank/Auto follows the wizard's duplicate strategy; the others apply that named action only."),
         ("GroupRules", "No", "Parent: Duration:Duration:Required;Region:Region:Optional:Duration=1 Month. Marks a group optional, or conditional on the option that reveals it."),
         ("SortOrder", "No", "Display position of a parent or variant. Blank keeps the current value."),
-        ("ClearFields", "No", "Semicolon-separated fields to clear explicitly (e.g. Description;AdditionalDescription). Blank cells otherwise preserve existing data."),
+        ("ClearFields", "No", "Semicolon-separated fields to clear explicitly (e.g. Description;AdditionalDescription). Variant: Name, Description, AdditionalDescription, PrimaryCategory, AdditionalCategories, InternalCategories and MainImageRef make it follow its parent again. Blank cells otherwise preserve existing data."),
         ("ReplaceOptions", "Variants", "Yes/No. Yes replaces the variant's option set with VariantOptions, removing obsolete assignments; an empty VariantOptions clears them. Without it only the groups named in VariantOptions change."),
+        ("OwnFields", "Variants", "The columns this variant has a value of its own in (our export fills it). Needed only for NameEN and NameAR, which are otherwise read as the built name."),
     ];
 
     private static readonly (string, string, string)[] PricingNotes =

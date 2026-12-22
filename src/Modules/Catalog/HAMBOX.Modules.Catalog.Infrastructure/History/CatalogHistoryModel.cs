@@ -29,7 +29,7 @@ internal static class CatalogHistoryModel
         typeof(Product), typeof(ProductVariant), typeof(ProductVariantOption), typeof(ProductOptionGroup), typeof(ProductOption),
         typeof(ProductPlan), typeof(ProductCategory), typeof(ProductCollectionItem), typeof(ProductImage), typeof(ProductInstructions),
         typeof(ProductFilterValue), typeof(Category), typeof(CategoryFacetSetting), typeof(ProductCollection), typeof(FilterDefinition),
-        typeof(FilterValue), typeof(OptionGroupTemplate), typeof(OptionGroupTemplateOption), typeof(OptionDescriptionTemplate),
+        typeof(FilterValue), typeof(VariantCategory), typeof(VariantCollectionItem), typeof(VariantFilter), typeof(VariantFilterValue), typeof(OptionGroupTemplate), typeof(OptionGroupTemplateOption), typeof(OptionDescriptionTemplate),
         typeof(SupplierProductMapping),
     }.ToDictionary(t => t.Name);
 
@@ -47,8 +47,19 @@ internal static class CatalogHistoryModel
     public static readonly IReadOnlyList<HistoryReference> References =
     [
         new(typeof(Product), nameof(Product.CategoryId), typeof(Category), false),
+        new(typeof(Product), nameof(Product.MovedToProductId), typeof(Product), false),
         new(typeof(ProductVariant), nameof(ProductVariant.ProductId), typeof(Product), true),
         new(typeof(ProductVariant), nameof(ProductVariant.PlanId), typeof(ProductPlan), false),
+        new(typeof(ProductVariant), nameof(ProductVariant.CategoryId), typeof(Category), false),
+        new(typeof(VariantCategory), nameof(VariantCategory.VariantId), typeof(ProductVariant), true),
+        new(typeof(VariantCategory), nameof(VariantCategory.CategoryId), typeof(Category), false),
+        new(typeof(VariantCollectionItem), nameof(VariantCollectionItem.VariantId), typeof(ProductVariant), true),
+        new(typeof(VariantCollectionItem), nameof(VariantCollectionItem.CollectionId), typeof(ProductCollection), false),
+        new(typeof(VariantFilter), nameof(VariantFilter.VariantId), typeof(ProductVariant), true),
+        new(typeof(VariantFilter), nameof(VariantFilter.FilterId), typeof(FilterDefinition), false),
+        new(typeof(VariantFilterValue), nameof(VariantFilterValue.VariantId), typeof(ProductVariant), true),
+        new(typeof(VariantFilterValue), nameof(VariantFilterValue.FilterId), typeof(FilterDefinition), false),
+        new(typeof(VariantFilterValue), nameof(VariantFilterValue.FilterValueId), typeof(FilterValue), false),
         new(typeof(ProductVariantOption), nameof(ProductVariantOption.VariantId), typeof(ProductVariant), true),
         new(typeof(ProductVariantOption), nameof(ProductVariantOption.OptionId), typeof(ProductOption), false),
         new(typeof(ProductOptionGroup), nameof(ProductOptionGroup.ProductId), typeof(Product), true),

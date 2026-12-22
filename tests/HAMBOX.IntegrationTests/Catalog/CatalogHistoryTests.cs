@@ -253,6 +253,46 @@ public sealed class CatalogHistoryTests(CatalogImportHarness harness, ITestOutpu
         Assert.Equal(0, (await check.Products.SingleAsync(x => x.Id == seed.ProductId)).SortOrder);
     }
 
+    /// <summary>Entries written before variants had details of their own know nothing about those fields.</summary>
+    [Fact]
+    public async Task AnEntryFromBeforeVariantsHadTheirOwnDetails_IsUndone_AndLeavesThoseDetailsAlone()
+    {
+        var seed = await SeedAsync();
+        var sku = $"OLD-{seed.Tag}";
+        var added = await DoAsync("CreateVariant", async db =>
+        {
+            db.Add(ProductVariant.Create(seed.ProductId, sku, priceOverride: 5m));
+            (await db.ProductVariants.SingleAsync(v => v.Id == seed.VariantId)).SetPriceOverride(20m);
+        });
+        await using (var db = harness.NewContext())
+        {
+            string[] unknownThen =
+            [
+                "NameEn", "NameAr", "DescriptionEn", "DescriptionAr", "AdditionalDescriptionAr", "ImageUrl", "CategoryId", "HasOwnCategories", "HasOwnCollections",
+                "HasOwnLimits", "MaxPerOrder", "MaxPerUserPerDay", "RequiresManualReview", "ExemptMembersFromLimits",
+            ];
+            var change = await db.CatalogChanges.SingleAsync(x => x.OperationId == added.Id && x.Label == sku);
+            var after = System.Text.Json.Nodes.JsonNode.Parse(change.AfterJson!)!.AsObject();
+            var known = after.Count;
+            foreach (var name in unknownThen)
+            {
+                after.Remove(name);
+            }
+
+            Assert.True(after.Count < known);
+            await db.Database.ExecuteSqlAsync($"UPDATE catalog.CatalogChanges SET AfterJson = {after.ToJsonString()} WHERE Id = {change.Id}");
+        }
+
+        await EditAsync(seed, (_, v) => v.SetNames("Own name", "اسم خاص"));
+        Assert.Equal(0, (await harness.PreviewRestoreAsync(new(added.Id))).BlockedCount);
+        await harness.RestoreAsync(new(added.Id));
+
+        await using var check = harness.NewContext();
+        var kept = await check.ProductVariants.SingleAsync(v => v.Id == seed.VariantId);
+        Assert.Equal((10m, "Own name"), (kept.PriceOverride, kept.NameEn));
+        Assert.False(await check.ProductVariants.AnyAsync(v => v.Sku == sku && !v.IsDeleted));
+    }
+
     [Fact]
     public async Task ACatalogThatChangedAfterThePreview_IsNotRestored()
     {

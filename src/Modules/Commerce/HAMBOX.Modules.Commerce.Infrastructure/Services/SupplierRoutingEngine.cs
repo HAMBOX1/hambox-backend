@@ -35,9 +35,11 @@ internal sealed class SupplierRoutingEngine(
         var mappingRows = await (
             from mapping in suppliersDb.SupplierProductMappings.AsNoTracking()
             join supplier in suppliersDb.Suppliers.AsNoTracking() on mapping.SupplierId equals supplier.Id
-            where mapping.InternalProductId == request.ProductId
-                  && mapping.Status == SupplierMappingStatus.Active
-                  && (mapping.InternalProductVariantId == request.VariantId || mapping.InternalProductVariantId == null)
+            // The variant's own link counts wherever the variant lives now: an order keeps the product it was bought under, and
+            // the variant may have moved to another one before it is delivered.
+            where mapping.Status == SupplierMappingStatus.Active
+                  && (mapping.InternalProductVariantId == request.VariantId
+                      || (mapping.InternalProductVariantId == null && mapping.InternalProductId == request.ProductId))
             select new MappingRow(mapping, supplier))
             .ToListAsync(cancellationToken);
 

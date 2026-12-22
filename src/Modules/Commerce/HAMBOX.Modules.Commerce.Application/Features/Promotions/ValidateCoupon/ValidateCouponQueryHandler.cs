@@ -62,7 +62,8 @@ internal sealed class ValidateCouponQueryHandler : IRequestHandler<ValidateCoupo
             _currentUserService.IsAuthenticated,
             _currentUserService.UserId,
             request.Request.CountryCode,
-            cancellationToken);
+            cancellationToken,
+            catalog: _catalogDbContext);
 
         var validation = await _promotionEngine.ValidateCouponAsync(request.Request.CouponCode, context, cancellationToken);
         return Result.Success(new ValidateCouponResponse(

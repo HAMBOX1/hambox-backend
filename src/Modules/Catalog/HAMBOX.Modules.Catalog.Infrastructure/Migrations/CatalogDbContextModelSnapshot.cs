@@ -1725,6 +1725,12 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("AdditionalDescriptionAr")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("CategoryId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<decimal?>("ComparePrice")
                         .HasColumnType("decimal(18,2)");
 
@@ -1740,8 +1746,19 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                     b.Property<DateTimeOffset?>("DeletedOnUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("DescriptionAr")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("DescriptionEn")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("DescriptionHtml")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("ExemptMembersFromPurchaseLimits")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("FulfillmentMode")
                         .IsRequired()
@@ -1749,6 +1766,25 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)")
                         .HasDefaultValue("ManualOnly");
+
+                    b.Property<bool>("HasOwnCategories")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("HasOwnCollections")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("HasOwnLimits")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("ImageUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
@@ -1760,6 +1796,12 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .HasColumnType("int");
 
                     b.Property<int?>("ManualDeliveryCapacity")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MaxQuantityPerOrder")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MaxQuantityPerUserPerDay")
                         .HasColumnType("int");
 
                     b.Property<decimal?>("MemberPrice")
@@ -1774,6 +1816,14 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                     b.Property<DateTimeOffset?>("ModifiedOnUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("NameAr")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("NameEn")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<Guid?>("PlanId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1782,6 +1832,11 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
 
                     b.Property<Guid>("ProductId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<DateTimeOffset?>("SaleEndsOn")
                         .HasColumnType("datetimeoffset");
@@ -1812,6 +1867,9 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CategoryId")
+                        .HasFilter("[CategoryId] IS NOT NULL");
+
                     b.HasIndex("ProductId");
 
                     b.HasIndex("Sku")
@@ -1841,6 +1899,69 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                     b.HasKey("VariantId", "OptionId");
 
                     b.ToTable("ProductVariantOptions", "catalog");
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.VariantCategory", b =>
+                {
+                    b.Property<Guid>("VariantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("VariantId", "CategoryId");
+
+                    b.HasIndex("CategoryId");
+
+                    b.ToTable("VariantCategories", "catalog");
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.VariantCollectionItem", b =>
+                {
+                    b.Property<Guid>("VariantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CollectionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("VariantId", "CollectionId");
+
+                    b.HasIndex("CollectionId");
+
+                    b.ToTable("VariantCollectionItems", "catalog");
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilter", b =>
+                {
+                    b.Property<Guid>("VariantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FilterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("VariantId", "FilterId");
+
+                    b.HasIndex("FilterId");
+
+                    b.ToTable("VariantFilters", "catalog");
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilterValue", b =>
+                {
+                    b.Property<Guid>("VariantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FilterValueId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("FilterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("VariantId", "FilterValueId");
+
+                    b.HasIndex("FilterId", "FilterValueId");
+
+                    b.ToTable("VariantFilterValues", "catalog");
                 });
 
             modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Packaging.CatalogPackageJob", b =>
@@ -2015,6 +2136,9 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                     b.Property<DateTimeOffset?>("ModifiedOnUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<Guid?>("MovedToProductId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("NameAr")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -2186,6 +2310,42 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.VariantCategory", b =>
+                {
+                    b.HasOne("HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant", null)
+                        .WithMany("Categories")
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.VariantCollectionItem", b =>
+                {
+                    b.HasOne("HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant", null)
+                        .WithMany("Collections")
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilter", b =>
+                {
+                    b.HasOne("HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant", null)
+                        .WithMany("Filters")
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.VariantFilterValue", b =>
+                {
+                    b.HasOne("HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant", null)
+                        .WithMany("FilterValues")
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Products.Product", b =>
                 {
                     b.HasOne("HAMBOX.Modules.Catalog.Domain.Categories.Category", null)
@@ -2216,6 +2376,14 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
 
             modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Inventory.ProductVariant", b =>
                 {
+                    b.Navigation("Categories");
+
+                    b.Navigation("Collections");
+
+                    b.Navigation("FilterValues");
+
+                    b.Navigation("Filters");
+
                     b.Navigation("SelectedOptions");
                 });
 

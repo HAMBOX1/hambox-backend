@@ -29,9 +29,8 @@ opened from the selection bar of the products list (products, all their variants
 
 ## Not covered
 
-Variant-level names, categories, filters, images and purchase limits (variants have no storage for them yet), options and
-restructuring, images, supplier links, promotions (they keep their own quick action on the products list), inheriting categories or
-filters from a parent, restoring an archived variant as a draft.
+Images, supplier links, promotions (they keep their own quick action on the products list), restoring an archived variant as a draft.
+Moving and regrouping variants has its own page: see CATALOG_VARIANTS.md.
 
 ## Deploy
 

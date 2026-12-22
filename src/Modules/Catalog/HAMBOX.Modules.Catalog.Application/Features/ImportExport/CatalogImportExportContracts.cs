@@ -108,7 +108,7 @@ public sealed record ParsedVariantRow(
     IReadOnlyList<KeyValuePair<string, string>>? SelectedOptionPairs = null,
     IReadOnlyList<string>? ClearFields = null,
     string? InvalidOperation = null,
-    IReadOnlyList<string>? IgnoredFields = null);
+    ParsedVariantContent? Content = null);
 
 public sealed record ParsedCodeRow(
     int RowNumber, string VariantSku, string Code, string? SerialNumber, string? Pin,

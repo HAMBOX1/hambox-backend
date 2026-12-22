@@ -66,7 +66,8 @@ internal sealed class ApplyCartCouponCommandHandler : IRequestHandler<ApplyCartC
             _currentUserService.IsAuthenticated,
             _currentUserService.UserId,
             request.CountryCode,
-            cancellationToken);
+            cancellationToken,
+            catalog: _catalogDbContext);
 
         var validation = await _promotionEngine.ValidateCouponAsync(request.CouponCode, context, cancellationToken);
         if (!validation.IsValid)

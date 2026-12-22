@@ -274,6 +274,10 @@ internal sealed class DuplicateProductCommandHandler : IRequestHandler<Duplicate
         var variants = await _db.ProductVariants
             .AsNoTracking()
             .Include(v => v.SelectedOptions)
+            .Include(v => v.Categories)
+            .Include(v => v.Collections)
+            .Include(v => v.Filters)
+            .Include(v => v.FilterValues)
             .Where(v => v.ProductId == request.ProductId && !v.IsDeleted)
             .OrderBy(v => v.SortOrder)
             .ToListAsync(cancellationToken);
@@ -311,6 +315,8 @@ internal sealed class DuplicateProductCommandHandler : IRequestHandler<Duplicate
                 newVariant.SetOptions(mappedOptionIds);
             }
 
+            newVariant.CopyContentFrom(variant);
+            newVariant.SetDescription(variant.DescriptionHtml, variant.ShowDescriptionInline);
             _db.ProductVariants.Add(newVariant);
         }
 
