@@ -1,11 +1,15 @@
 using HAMBOX.Modules.Catalog.Application.Abstractions;
+using HAMBOX.Modules.Catalog.Application.Features.History;
+using HAMBOX.Modules.Catalog.Infrastructure.History;
+using HAMBOX.Modules.Catalog.Infrastructure.Persistence;
 using HAMBOX.Modules.Suppliers.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.Services;
 
-internal sealed class VariantSupplierLinkMover(ISuppliersDbContext suppliersDb) : IVariantSupplierLinkMover
+internal sealed class VariantSupplierLinkMover(
+    ISuppliersDbContext suppliersDb, CatalogDbContext catalogDb, CatalogOperationContext operation) : IVariantSupplierLinkMover
 {
     public async Task MoveAsync(IReadOnlyCollection<VariantMove> moves, CancellationToken cancellationToken, bool sourcesRemain = false)
     {
@@ -68,14 +72,20 @@ internal sealed class VariantSupplierLinkMover(ISuppliersDbContext suppliersDb) 
                 mapping.MarginPercentOverride);
         }
 
+        var target = moves.ToDictionary(m => m.VariantId, m => m.ToProductId);
+        foreach (var mapping in await suppliersDb.SupplierProductMappings
+                     .Where(m => m.InternalProductVariantId != null && variantIds.Contains(m.InternalProductVariantId.Value))
+                     .ToListAsync(cancellationToken))
+        {
+            ((DbContext)suppliersDb).Entry(mapping).Property(m => m.InternalProductId).CurrentValue = target[mapping.InternalProductVariantId!.Value];
+        }
+
+        // Saved with the caller's next catalog save, in the same transaction.
+        operation.Pending.AddRange(await CatalogChangeCapture.CollectAsync((DbContext)suppliersDb, catalogDb, cancellationToken));
         await suppliersDb.SaveChangesAsync(cancellationToken);
 
         foreach (var move in moves)
         {
-            await suppliersDb.SupplierProductMappings
-                .Where(m => m.InternalProductVariantId == move.VariantId)
-                .ExecuteUpdateAsync(s => s.SetProperty(m => m.InternalProductId, move.ToProductId), cancellationToken);
-
             await suppliersDb.SupplierDerivedPrices
                 .Where(p => p.InternalProductVariantId == move.VariantId)
                 .ExecuteUpdateAsync(s => s.SetProperty(p => p.InternalProductId, move.ToProductId), cancellationToken);

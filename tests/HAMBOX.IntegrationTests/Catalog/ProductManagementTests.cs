@@ -270,7 +270,7 @@ public sealed class ProductManagementTests : IAsyncLifetime
 
         await using (var db = CreateContext())
         {
-            var result = await new DeleteProductCommandHandler(db, new RecordingFileStorage()).Handle(
+            var result = await new DeleteProductCommandHandler(db).Handle(
                 new DeleteProductCommand(id), CancellationToken.None);
             Assert.True(result.IsSuccess);
         }
@@ -278,7 +278,7 @@ public sealed class ProductManagementTests : IAsyncLifetime
         await using var verify = CreateContext();
         Assert.False(await verify.Products.AnyAsync(p => p.Id == id)); // gone from every normal query
 
-        var again = await new DeleteProductCommandHandler(verify, new RecordingFileStorage()).Handle(
+        var again = await new DeleteProductCommandHandler(verify).Handle(
             new DeleteProductCommand(id), CancellationToken.None);
         Assert.Equal(CatalogErrors.ProductNotFound.Code, again.Error.Code);
     }

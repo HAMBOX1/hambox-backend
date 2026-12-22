@@ -78,6 +78,10 @@ public sealed class SupplierFulfillmentConcurrencyTests : IAsyncLifetime
     /// isolation, proving the DB-level guard exists at all, before Task 2's end-to-end test exercises
     /// it through the real service.
     /// </summary>
+    private HAMBOX.Modules.Catalog.Infrastructure.Persistence.CatalogDbContext Catalog() => new(
+        new DbContextOptionsBuilder<HAMBOX.Modules.Catalog.Infrastructure.Persistence.CatalogDbContext>().UseSqlServer(ConnectionString, o => o.MigrationsHistoryTable("__EFMigrationsHistory", "catalog")).Options,
+        new PassthroughCodeProtector());
+
     [Theory]
     [InlineData(true, SupplierMappingStatus.Active)]
     [InlineData(false, SupplierMappingStatus.Inactive)]
@@ -93,9 +97,14 @@ public sealed class SupplierFulfillmentConcurrencyTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
 
+        await using (var catalog = Catalog())
+        {
+            await catalog.Database.MigrateAsync();
+        }
+
         await using (var db = CreateContext())
         {
-            await new HAMBOX.Modules.Catalog.Infrastructure.Services.VariantSupplierLinkMover(db)
+            await new HAMBOX.Modules.Catalog.Infrastructure.Services.VariantSupplierLinkMover(db, Catalog(), new HAMBOX.Modules.Catalog.Application.Features.History.CatalogOperationContext())
                 .MoveAsync([new HAMBOX.Modules.Catalog.Application.Abstractions.VariantMove(variant, from, to)], CancellationToken.None, sourcesRemain);
         }
 

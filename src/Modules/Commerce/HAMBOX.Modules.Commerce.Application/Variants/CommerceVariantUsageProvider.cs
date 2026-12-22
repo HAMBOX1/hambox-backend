@@ -44,4 +44,19 @@ internal sealed class CommerceVariantUsageProvider(ICommerceDbContext dbContext)
         await dbContext.SaveChangesAsync(cancellationToken);
         return items.Count;
     }
+
+    public async Task<IReadOnlySet<Guid>> GetOrderedAsync(IReadOnlyCollection<Guid> productAndVariantIds, CancellationToken cancellationToken = default)
+    {
+        var items = await dbContext.OrderItems.AsNoTracking()
+            .Where(i => (i.ProductId != null && productAndVariantIds.Contains(i.ProductId.Value)) || (i.ProductVariantId != null && productAndVariantIds.Contains(i.ProductVariantId.Value)))
+            .Select(i => new { i.ProductId, i.ProductVariantId })
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var keys = await dbContext.OrderLicenseKeys.AsNoTracking()
+            .Where(k => k.ProductVariantId != null && productAndVariantIds.Contains(k.ProductVariantId.Value))
+            .Select(k => k.ProductVariantId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        return items.SelectMany(i => new[] { i.ProductId, i.ProductVariantId }).OfType<Guid>().Concat(keys).ToHashSet();
+    }
 }

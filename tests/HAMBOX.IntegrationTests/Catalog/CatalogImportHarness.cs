@@ -6,11 +6,17 @@ using HAMBOX.Application.Variants;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport.ValidateCatalogImport;
+using HAMBOX.Modules.Catalog.Application.Features.History;
+using HAMBOX.Modules.Catalog.Application.Features.Products.MergeProducts;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Packaging;
 using HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs;
+using HAMBOX.Modules.Catalog.Infrastructure.Extensions;
+using HAMBOX.Modules.Catalog.Infrastructure.History;
 using HAMBOX.Modules.Catalog.Infrastructure.Packaging;
 using HAMBOX.Modules.Catalog.Infrastructure.Persistence;
+using HAMBOX.Modules.Catalog.Infrastructure.Services;
+using HAMBOX.Modules.Suppliers.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace HAMBOX.IntegrationTests.Catalog;
@@ -28,6 +34,8 @@ public sealed class CatalogImportHarness : IAsyncLifetime
     {
         await using var db = NewContext();
         await db.Database.MigrateAsync();
+        await using var suppliers = NewSuppliers();
+        await suppliers.Database.MigrateAsync();
     }
 
     public async Task DisposeAsync()
@@ -36,9 +44,18 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         await db.Database.EnsureDeletedAsync();
     }
 
-    public CatalogDbContext NewContext() => new(
+    private string ConnectionString => $"Server=(localdb)\\MSSQLLocalDB;Database={_databaseName};Trusted_Connection=True;TrustServerCertificate=True;";
+
+    public SuppliersDbContext NewSuppliers() => new(
+        new DbContextOptionsBuilder<SuppliersDbContext>()
+            .UseSqlServer(ConnectionString, o => o.MigrationsHistoryTable("__EFMigrationsHistory", "suppliers")).Options,
+        new PlainCodeProtector());
+
+    /// <summary>The same save pipeline as the running site, history included.</summary>
+    internal CatalogDbContext NewContext(CatalogOperationContext? operation = null) => new(
         new DbContextOptionsBuilder<CatalogDbContext>()
-            .UseSqlServer($"Server=(localdb)\\MSSQLLocalDB;Database={_databaseName};Trusted_Connection=True;TrustServerCertificate=True;")
+            .UseSqlServer(ConnectionString, o => o.MigrationsHistoryTable("__EFMigrationsHistory", "catalog").UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
+            .AddInterceptors(CatalogInfrastructureExtensions.Interceptors(new Clock(), new Admin(), operation ?? new CatalogOperationContext()))
             .Options,
         new PlainCodeProtector());
 
@@ -64,20 +81,67 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         return stream.ToArray();
     }
 
-    /// <summary>What the last imports told Suppliers and Commerce about moved variants.</summary>
-    internal ProductMergeTests.RecordingSupplierLinkMover SupplierLinks { get; } = new();
-
-    internal ProductMergeTests.RecordingRelocator Relocator { get; } = new();
-
-    private sealed class CatalogTransaction(CatalogDbContext db) : ICatalogSuppliersTransactionService
+    private sealed class Clock : IDateTimeProvider
     {
-        public async Task ExecuteAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken)
-        {
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            await action(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
+        public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
     }
+
+    private sealed class Admin : ICurrentUserService
+    {
+        public string? UserId => "admin-1";
+        public string? DisplayName => "Test Admin";
+        public bool IsAuthenticated => true;
+        public bool IsAdminContext => true;
+        public Guid? SessionId => null;
+    }
+
+    /// <summary>Products and variants the test says customers ordered.</summary>
+    public HashSet<Guid> Ordered { get; } = [];
+
+    private sealed class Orders(HashSet<Guid> ordered) : ICommerceVariantUsageProvider
+    {
+        public Task<CommerceVariantUsageSnapshot> GetUsageAsync(Guid variantId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CommerceVariantUsageSnapshot(0, ordered.Contains(variantId) ? 1 : 0, 0));
+
+        public Task<IReadOnlySet<Guid>> GetOrderedAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlySet<Guid>>(ids.Where(ordered.Contains).ToHashSet());
+
+        public Task<int> RemoveCartItemsAsync(Guid variantId, CancellationToken cancellationToken = default) => Task.FromResult(0);
+    }
+
+    private CatalogRestorer Restorer(CatalogDbContext db, SuppliersDbContext suppliers, CatalogOperationContext operation) => new(
+        db, suppliers, new CatalogSuppliersTransactionService(db, suppliers), new Orders(Ordered), Relocator, operation,
+        Microsoft.Extensions.Logging.Abstractions.NullLogger<CatalogRestorer>.Instance);
+
+    public async Task MergeAsync(Guid targetId, Guid sourceId)
+    {
+        var operation = new CatalogOperationContext { Name = "MergeProducts" };
+        await using var suppliers = NewSuppliers();
+        await using var db = NewContext(operation);
+        var result = await new MergeProductsCommandHandler(
+                db, new Admin(), new CatalogSuppliersTransactionService(db, suppliers), new VariantSupplierLinkMover(suppliers, db, operation), Relocator,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<MergeProductsCommandHandler>.Instance)
+            .Handle(new MergeProductsCommand(targetId, [sourceId], ConfirmStockLoss: true), CancellationToken.None);
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error.Description : null);
+    }
+
+    public async Task<CatalogRestorePlan> PreviewRestoreAsync(CatalogRestoreRequest request)
+    {
+        await using var suppliers = NewSuppliers();
+        await using var db = NewContext();
+        return await Restorer(db, suppliers, new CatalogOperationContext()).PreviewAsync(request, CancellationToken.None);
+    }
+
+    public async Task<CatalogRestoreOutcome> RestoreAsync(CatalogRestoreRequest request, string? fingerprint = null)
+    {
+        var operation = new CatalogOperationContext();
+        await using var suppliers = NewSuppliers();
+        await using var db = NewContext(operation);
+        return await Restorer(db, suppliers, operation).RestoreAsync(request, fingerprint, CancellationToken.None);
+    }
+
+    /// <summary>What the last imports told Suppliers and Commerce about moved variants.</summary>
+    internal ProductMergeTests.RecordingRelocator Relocator { get; } = new();
 
     public async Task<ImportOutcome> ImportAsync(
         byte[] file,
@@ -119,9 +183,12 @@ public sealed class CatalogImportHarness : IAsyncLifetime
 
         for (var run = 0; run < runs; run++)
         {
-            await using var db = NewContext();
+            var operation = new CatalogOperationContext();
+            await using var suppliers = NewSuppliers();
+            await using var db = NewContext(operation);
             var handler = new ExecuteCatalogImportJobHandler(
-                new JsonJobSerializer(), db, null!, new CatalogTransaction(db), _files, parser, null!, null!, SupplierLinks, Relocator,
+                new JsonJobSerializer(), db, suppliers, new CatalogSuppliersTransactionService(db, suppliers), _files, parser, null!, null!,
+                new VariantSupplierLinkMover(suppliers, db, operation), Relocator, operation,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<ExecuteCatalogImportJobHandler>.Instance);
             var payload = new ExecuteCatalogImportJobPayload(
                 jobId, strategy, new CatalogPackageOptions(), null, Corrections: corrections, RowOverrides: rowOverrides, AllowPartial: allowPartial, Mode: mode,

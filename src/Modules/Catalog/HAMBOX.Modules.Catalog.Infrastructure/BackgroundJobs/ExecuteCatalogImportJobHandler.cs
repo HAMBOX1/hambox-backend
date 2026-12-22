@@ -13,6 +13,9 @@ using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
 using HAMBOX.Modules.Catalog.Domain.Packaging;
 using HAMBOX.Modules.Catalog.Domain.Products;
+using HAMBOX.Modules.Catalog.Application.Features.History;
+using HAMBOX.Modules.Catalog.Domain.History;
+using HAMBOX.Modules.Catalog.Infrastructure.History;
 using HAMBOX.Modules.Catalog.Infrastructure.Persistence;
 using HAMBOX.Infrastructure.Currency;
 using HAMBOX.Modules.Suppliers.Application.Abstractions;
@@ -41,6 +44,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
     CurrencyExchangeRateService exchangeRates,
     IVariantSupplierLinkMover supplierLinks,
     ICommerceVariantRelocator commerceRelocator,
+    CatalogOperationContext operation,
     ILogger<ExecuteCatalogImportJobHandler> logger)
     : BackgroundJobHandlerBase<ExecuteCatalogImportJobPayload>(serializer)
 {
@@ -58,6 +62,11 @@ internal sealed class ExecuteCatalogImportJobHandler(
         }
 
         var summary = new ImportRunSummary();
+        operation.Name = "CatalogImport";
+        operation.Source = CatalogOperationSource.Import;
+        operation.UserId = job.CreatedBy;
+        operation.PackageJobId = job.Id;
+        operation.FileName = job.FileName;
 
         try
         {
@@ -157,11 +166,14 @@ internal sealed class ExecuteCatalogImportJobHandler(
             return;
         }
 
-        foreach (var move in moves)
+        var target = moves.ToDictionary(m => m.VariantId, m => m.ToProductId);
+        foreach (var ids in target.Keys.Chunk(1000))
         {
-            await catalogDb.ProductInstructions
-                .Where(i => i.VariantId == move.VariantId)
-                .ExecuteUpdateAsync(s => s.SetProperty(i => i.ProductId, move.ToProductId), cancellationToken);
+            foreach (var instructions in await catalogDb.ProductInstructions
+                         .Where(i => i.VariantId != null && ids.Contains(i.VariantId.Value)).ToListAsync(cancellationToken))
+            {
+                instructions.MoveToProduct(target[instructions.VariantId!.Value]);
+            }
         }
 
         await supplierLinks.MoveAsync(moves, cancellationToken, sourcesRemain: true);
@@ -541,6 +553,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 summary.Created++;
             }
 
+            operation.Pending.AddRange(await CatalogChangeCapture.CollectAsync((DbContext)suppliersDb, catalogDb, cancellationToken));
             await suppliersDb.SaveChangesAsync(cancellationToken);
         }
     }

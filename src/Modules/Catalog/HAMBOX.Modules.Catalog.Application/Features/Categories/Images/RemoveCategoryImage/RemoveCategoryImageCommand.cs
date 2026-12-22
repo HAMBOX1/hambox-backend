@@ -11,8 +11,7 @@ namespace HAMBOX.Modules.Catalog.Application.Features.Categories.Images.RemoveCa
 public sealed record RemoveCategoryImageCommand(Guid CategoryId) : IRequest<Result>;
 
 internal sealed class RemoveCategoryImageCommandHandler(
-    ICatalogDbContext dbContext,
-    IFileStorage fileStorage) : IRequestHandler<RemoveCategoryImageCommand, Result>
+    ICatalogDbContext dbContext) : IRequestHandler<RemoveCategoryImageCommand, Result>
 {
     public async Task<Result> Handle(RemoveCategoryImageCommand request, CancellationToken cancellationToken)
     {
@@ -29,15 +28,11 @@ internal sealed class RemoveCategoryImageCommandHandler(
             return Result.Failure(CatalogErrors.CategoryImageNotFound);
         }
 
-        var storageKey = category.RemoveImage();
+        // The file stays in storage: the change history can bring this image back.
+        category.RemoveImage();
         await CategoryImageResolution.ApplyAndPropagateAsync(dbContext, category, cancellationToken);
 
         await dbContext.SaveChangesAsync(cancellationToken);
-
-        if (!string.IsNullOrWhiteSpace(storageKey))
-        {
-            await fileStorage.DeleteAsync(storageKey, cancellationToken);
-        }
 
         return Result.Success();
     }

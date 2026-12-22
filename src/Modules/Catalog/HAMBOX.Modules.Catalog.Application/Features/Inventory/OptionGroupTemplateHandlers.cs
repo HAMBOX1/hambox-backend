@@ -220,6 +220,9 @@ internal sealed class DeleteOptionGroupTemplateCommandHandler : IRequestHandler<
             return Result.Failure(CatalogErrors.OptionGroupTemplateNotFound);
         }
 
+        // Loaded so the change history keeps them: the database would otherwise cascade the delete out of sight.
+        await _db.OptionGroupTemplateOptions.Where(o => o.TemplateId == template.Id).LoadAsync(cancellationToken);
+
         // Templates are a source snapshot only — nothing on a product references it, so this can
         // never orphan or break a product that already imported it.
         _db.OptionGroupTemplates.Remove(template);

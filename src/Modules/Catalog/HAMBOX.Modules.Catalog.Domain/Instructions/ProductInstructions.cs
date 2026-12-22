@@ -78,6 +78,9 @@ public sealed class ProductInstructions : AggregateRoot, IAuditable
     /// when <paramref name="variantId"/> is provided.
     /// </summary>
     /// <exception cref="ArgumentException">Thrown when the product identifier is empty or the title is blank.</exception>
+    /// <summary>A variant's instructions follow it when it moves under another product.</summary>
+    public void MoveToProduct(Guid productId) => ProductId = productId;
+
     public static ProductInstructions CreateDraft(Guid productId, Guid? variantId, string title, string contentHtml)
     {
         if (productId == Guid.Empty)

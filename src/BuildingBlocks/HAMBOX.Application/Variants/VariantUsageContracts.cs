@@ -28,4 +28,20 @@ public interface ICommerceVariantUsageProvider
     /// more than once (a second call simply finds nothing left).
     /// </summary>
     Task<int> RemoveCartItemsAsync(Guid variantId, CancellationToken cancellationToken = default);
+
+    /// <summary>Which of these products and variants appear on an order or a delivered key.</summary>
+    async Task<IReadOnlySet<Guid>> GetOrderedAsync(IReadOnlyCollection<Guid> productAndVariantIds, CancellationToken cancellationToken = default)
+    {
+        var ordered = new HashSet<Guid>();
+        foreach (var id in productAndVariantIds)
+        {
+            var usage = await GetUsageAsync(id, cancellationToken);
+            if (usage.OrderItemCount + usage.OrderLicenseKeyCount > 0)
+            {
+                ordered.Add(id);
+            }
+        }
+
+        return ordered;
+    }
 }

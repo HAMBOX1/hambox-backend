@@ -14,7 +14,7 @@ namespace HAMBOX.Modules.Catalog.Application.Services;
 /// only runs on the rare admin write path (image upload/removal, create, reparent), never
 /// on a read.
 /// </remarks>
-internal static class CategoryImageResolution
+public static class CategoryImageResolution
 {
     /// <summary>
     /// Recomputes <paramref name="category"/>'s own <see cref="Category.EffectiveImageUrl"/>

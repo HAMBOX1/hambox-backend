@@ -214,14 +214,15 @@ internal sealed class MergeProductsCommandHandler : IRequestHandler<MergeProduct
                 {
                     await _db.SaveChangesAsync(ct);
 
-                    foreach (var move in moves)
+                    var target = moves.ToDictionary(m => m.VariantId, m => m.ToProductId);
+                    foreach (var instructions in await _db.ProductInstructions
+                                 .Where(i => i.VariantId != null && target.Keys.Contains(i.VariantId.Value)).ToListAsync(ct))
                     {
-                        await _db.ProductInstructions
-                            .Where(i => i.VariantId == move.VariantId)
-                            .ExecuteUpdateAsync(s => s.SetProperty(i => i.ProductId, move.ToProductId), ct);
+                        instructions.MoveToProduct(target[instructions.VariantId!.Value]);
                     }
 
                     await _supplierLinks.MoveAsync(moves, ct);
+                    await _db.SaveChangesAsync(ct);
                 },
                 cancellationToken);
 

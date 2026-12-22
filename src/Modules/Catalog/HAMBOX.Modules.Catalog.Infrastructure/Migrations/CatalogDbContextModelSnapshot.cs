@@ -680,6 +680,159 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                     b.ToTable("ProductFilterValues", "catalog");
                 });
 
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.History.CatalogChange", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AfterJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("BeforeJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EntityKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("EntityType")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RootId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RootLabel")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("RootType")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperationId", "Id");
+
+                    b.HasIndex("RootId", "Id");
+
+                    b.ToTable("CatalogChanges", "catalog");
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.History.CatalogOperation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("FileName")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("OccurredOnUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("PackageJobId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("RestoredOperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("UserId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("UserName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OccurredOnUtc");
+
+                    b.HasIndex("PackageJobId");
+
+                    b.HasIndex("RestoredOperationId");
+
+                    b.ToTable("CatalogOperations", "catalog");
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.History.CatalogRestoreRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTimeOffset?>("FinishedOnUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RequestJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RequestedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("RequestedOnUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("RestoredCount")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("ResultOperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SkippedCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OperationId");
+
+                    b.ToTable("CatalogRestoreRuns", "catalog");
+                });
+
             modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.Images.ProductImage", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1818,12 +1971,12 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
-                    b.Property<Guid?>("PendingMergeIntoProductId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<string>("ParentSku")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid?>("PendingMergeIntoProductId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<decimal>("Price")
                         .HasColumnType("decimal(18,2)");
@@ -1846,15 +1999,15 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
 
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("nvarchar(20)");
-
                     b.Property<int>("SortOrder")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(0);
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<int>("StockQuantity")
                         .ValueGeneratedOnAdd()
@@ -1873,13 +2026,13 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                         .HasDatabaseName("IX_Products_IsDeleted")
                         .HasFilter("[IsDeleted] = 0");
 
-                    b.HasIndex("PendingMergeIntoProductId")
-                        .HasDatabaseName("IX_Products_PendingMergeIntoProductId");
-
                     b.HasIndex("ParentSku")
                         .IsUnique()
                         .HasDatabaseName("IX_Products_ParentSku")
                         .HasFilter("[ParentSku] IS NOT NULL");
+
+                    b.HasIndex("PendingMergeIntoProductId")
+                        .HasDatabaseName("IX_Products_PendingMergeIntoProductId");
 
                     b.HasIndex("Status")
                         .HasDatabaseName("IX_Products_Status");
@@ -1922,6 +2075,15 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Migrations
                     b.HasOne("HAMBOX.Modules.Catalog.Domain.Filters.FilterDefinition", null)
                         .WithMany("Values")
                         .HasForeignKey("FilterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HAMBOX.Modules.Catalog.Domain.History.CatalogChange", b =>
+                {
+                    b.HasOne("HAMBOX.Modules.Catalog.Domain.History.CatalogOperation", null)
+                        .WithMany()
+                        .HasForeignKey("OperationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

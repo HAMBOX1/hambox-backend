@@ -164,7 +164,7 @@ internal sealed class ReplaceProductImageCommandHandler(
             return Result.Failure<ProductImageDto>(CatalogErrors.InvalidProductImage);
         }
 
-        var oldKey = image.StorageKey;
+        // The previous file stays in storage: the change history can bring it back.
         image.ReplaceFile(stored.PublicUrl, stored.StorageKey, stored.FileName, stored.ContentType, stored.FileSizeBytes);
 
         try
@@ -175,11 +175,6 @@ internal sealed class ReplaceProductImageCommandHandler(
         {
             await fileStorage.DeleteAsync(stored.StorageKey, cancellationToken);
             throw;
-        }
-
-        if (!string.IsNullOrWhiteSpace(oldKey))
-        {
-            await fileStorage.DeleteAsync(oldKey, cancellationToken);
         }
 
         return Result.Success(CatalogMapper.ToProductImageDto(image));

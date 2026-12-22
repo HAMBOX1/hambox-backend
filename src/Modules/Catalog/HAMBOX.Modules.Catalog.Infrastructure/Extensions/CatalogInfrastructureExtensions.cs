@@ -3,6 +3,8 @@ using HAMBOX.Application.BackgroundJobs;
 using HAMBOX.Infrastructure.Persistence.Interceptors;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs;
+using HAMBOX.Modules.Catalog.Application.Features.History;
+using HAMBOX.Modules.Catalog.Infrastructure.History;
 using HAMBOX.Modules.Catalog.Infrastructure.Packaging;
 using HAMBOX.Modules.Catalog.Infrastructure.Services;
 using HAMBOX.Modules.Catalog.Application.Features.Categories.CreateCategory;
@@ -19,6 +21,18 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Extensions;
 /// </summary>
 public static class CatalogInfrastructureExtensions
 {
+    /// <summary>The save pipeline of the catalog context, in order. History comes last so it records the final values.</summary>
+    internal static Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] Interceptors(
+        HAMBOX.Application.Abstractions.IDateTimeProvider clock,
+        HAMBOX.Application.Abstractions.ICurrentUserService currentUser,
+        CatalogOperationContext operation) =>
+    [
+        new SoftDeleteInterceptor(clock),
+        new ProductAggregateChangeInterceptor(),
+        new AuditInterceptor(clock, currentUser),
+        new CatalogHistoryInterceptor(operation, currentUser, clock),
+    ];
+
     /// <summary>
     /// Registers database context and FluentValidation validators for the Catalog module.
     /// </summary>
@@ -36,10 +50,12 @@ public static class CatalogInfrastructureExtensions
                 o => o.MigrationsHistoryTable("__EFMigrationsHistory", "catalog")
                     // Product list projections load several collections; one joined query would multiply rows.
                     .UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
-            .AddInterceptors(
-                sp.GetRequiredService<SoftDeleteInterceptor>(),
-                new ProductAggregateChangeInterceptor(),
-                sp.GetRequiredService<AuditInterceptor>()));
+            .AddInterceptors(Interceptors(
+                sp.GetRequiredService<HAMBOX.Application.Abstractions.IDateTimeProvider>(),
+                sp.GetRequiredService<HAMBOX.Application.Abstractions.ICurrentUserService>(),
+                sp.GetRequiredService<CatalogOperationContext>())));
+        services.AddScoped<CatalogOperationContext>();
+        services.AddTransient(typeof(MediatR.IPipelineBehavior<,>), typeof(CatalogOperationNameBehavior<,>));
 
         services.AddScoped<ICatalogDbContext>(sp => sp.GetRequiredService<CatalogDbContext>());
         services.AddScoped<IInventoryEngine, InventoryEngine>();

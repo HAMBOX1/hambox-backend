@@ -42,8 +42,6 @@ internal sealed class UploadCategoryImageCommandHandler(
             return Result.Failure<CategoryImageDto>(CatalogErrors.CategoryNotFound);
         }
 
-        var previousStorageKey = category.ImageStorageKey;
-
         StoredFileResult storedFile;
 
         try
@@ -64,11 +62,6 @@ internal sealed class UploadCategoryImageCommandHandler(
         await CategoryImageResolution.ApplyAndPropagateAsync(dbContext, category, cancellationToken);
 
         await dbContext.SaveChangesAsync(cancellationToken);
-
-        if (!string.IsNullOrWhiteSpace(previousStorageKey))
-        {
-            await fileStorage.DeleteAsync(previousStorageKey, cancellationToken);
-        }
 
         return Result.Success(new CategoryImageDto(storedFile.PublicUrl));
     }

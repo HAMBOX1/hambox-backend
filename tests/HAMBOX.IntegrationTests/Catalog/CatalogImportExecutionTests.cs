@@ -1,4 +1,5 @@
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
+using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Collections;
 using HAMBOX.Modules.Catalog.Domain.Enums;
@@ -836,17 +837,27 @@ public sealed class CatalogImportExecutionTests(CatalogImportHarness harness, Xu
             (codeId, instructionsId) = (code.Id, instructions.Id);
         }
 
+        var mapping = SupplierProductMapping.Create(Guid.NewGuid(), seed.ProductId, $"EXT-{seed.Tag}", null, null, 5m, "USD", 1, variantId);
+        await using (var suppliers = harness.NewSuppliers())
+        {
+            suppliers.SupplierProductMappings.Add(mapping);
+            await suppliers.SaveChangesAsync();
+        }
+
         var outcome = await harness.ImportAsync(CatalogImportHarness.ProductSheet(
             Row(("SKU", seed.VariantSkus[0]), ("RecordType", "Variant"), ("ParentSKU", target.ParentSku), ("VariantOptions", "Duration=12 Months"), ("Operation", "Move"))));
 
         outcome.AssertCompleted();
+        await using (var suppliers = harness.NewSuppliers())
+        {
+            Assert.Equal(target.ProductId, (await suppliers.SupplierProductMappings.SingleAsync(m => m.Id == mapping.Id)).InternalProductId);
+        }
+
         await using var check = harness.NewContext();
         var moved = await check.ProductVariants.SingleAsync(v => v.Id == variantId);
         Assert.Equal((target.ProductId, (decimal?)10m, (decimal?)50m), (moved.ProductId, moved.PriceOverride, moved.ComparePrice));
         Assert.Equal(variantId, (await check.DigitalInventoryCodes.SingleAsync(c => c.Id == codeId)).VariantId);
         Assert.Equal(target.ProductId, (await check.ProductInstructions.SingleAsync(i => i.Id == instructionsId)).ProductId);
-        var link = Assert.Single(harness.SupplierLinks.Moves, m => m.VariantId == variantId);
-        Assert.Equal((seed.ProductId, target.ProductId), (link.FromProductId, link.ToProductId));
         Assert.Contains((variantId, target.ProductId), harness.Relocator.Moved);
         Assert.True(await check.InventoryAuditLogs.AnyAsync(l => l.VariantId == variantId && l.ProductId == target.ProductId));
     }

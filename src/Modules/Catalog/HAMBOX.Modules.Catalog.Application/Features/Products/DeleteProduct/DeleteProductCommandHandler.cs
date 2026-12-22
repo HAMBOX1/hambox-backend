@@ -10,12 +10,10 @@ namespace HAMBOX.Modules.Catalog.Application.Features.Products.DeleteProduct;
 internal sealed class DeleteProductCommandHandler : IRequestHandler<DeleteProductCommand, Result>
 {
     private readonly ICatalogDbContext _dbContext;
-    private readonly IFileStorage _fileStorage;
 
-    public DeleteProductCommandHandler(ICatalogDbContext dbContext, IFileStorage fileStorage)
+    public DeleteProductCommandHandler(ICatalogDbContext dbContext)
     {
         _dbContext = dbContext;
-        _fileStorage = fileStorage;
     }
 
     public async Task<Result> Handle(DeleteProductCommand request, CancellationToken cancellationToken)
@@ -29,19 +27,10 @@ internal sealed class DeleteProductCommandHandler : IRequestHandler<DeleteProduc
             return Result.Failure(CatalogErrors.ProductNotFound);
         }
 
-        var storageKeys = product.Images
-            .Select(image => image.StorageKey)
-            .Where(key => !string.IsNullOrWhiteSpace(key))
-            .ToList();
-
+        // The image files stay in storage: the change history can bring the product back with them.
         _dbContext.Products.Remove(product);
 
         await _dbContext.SaveChangesAsync(cancellationToken);
-
-        foreach (var storageKey in storageKeys)
-        {
-            await _fileStorage.DeleteAsync(storageKey, cancellationToken);
-        }
 
         return Result.Success();
     }
