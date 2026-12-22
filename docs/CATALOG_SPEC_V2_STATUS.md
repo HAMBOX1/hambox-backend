@@ -23,7 +23,7 @@ nothing here is deployed until it says so.
 | 4 | Bulk Edit for Products and Variants with preview | Mostly done, deployed 2026-12-22. See CATALOG_BULK_EDIT.md. Variants' own names, descriptions, categories, filters and limits, and inheriting them again: done with section 2, deployed 2026-12-22. Missing: images, supplier links, promotions, restoring an archived variant as a draft |
 | 4 | Change History, Import History, undo and restore | Mostly done, deployed 2026-12-22. See CATALOG_CHANGE_HISTORY.md. Missing: supplier links edited by hand, navigation (no stored settings yet), a history link on the filter and internal category pages, comparing the previous and current workbook |
 | 3 | Warn when a sheet has a column that is not used (a price column in the Products sheet is ignored; prices go in the Pricing sheet) | Done for the client's sheets, deployed 2026-12-22 |
-| 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Partly: import keeps blanks and applies order |
+| 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Done, not deployed yet. See CATALOG_IMPORT_UPDATE_RULES.md. A category's products do not include those of its sub-categories. Missing: sale, compare-at and dates are read-only in the prices list (change them with Bulk Edit or Excel) |
 | 6 | Filter Lists & Order Excel round trip | Not started |
 | 7–8 | Storefront filter logic and experience | Not started |
 | 9 | Hybrid 03 navigation | Not started |

@@ -38,6 +38,27 @@ They require the `20261129120000_ProductParentSkuAndSortOrder` migration.
 - `ClearFields` accepts `Description`, `AdditionalDescription`, `AdditionalCategories` and `InternalCategories` on a parent,
   and `Description`, `AdditionalDescription` and `VariantOptions` on a variant. Any other name is an error.
 
+## Sheets of their own: Categories, Internal Categories, Pricing
+
+Each page (Categories, Internal Categories, Products → "Prices (Excel)") has Download template, Export and Import. The template
+and the export have the same columns, and importing an untouched export changes nothing.
+
+- **Categories.** `FilterGroups` and `ExcludedFilterGroups` only change what is different: labels, conditions and order of the
+  filters that stay are kept, and a filter taken out is hidden, not deleted. A blank cell keeps the list; `ClearFields` empties it.
+- **Internal Categories.** `Key` (`INT-xxxxxxxx`) names the record, so a rename or a move is an update. `Color` is a colour name
+  (Blue, Green, …) or `#rrggbb`. `SortOrder` must be a number. The old `Collections` sheet is still read.
+- **Pricing.** One row per variant SKU.
+  - Only a price that differs from the stored one is checked and saved. A variant without a price of its own is written with the
+    product's price, and stays without one unless that cell is changed.
+  - `Normal`, `Sale`, `Elite` and `Compare-at` must be above zero, also after conversion to USD. `Sale` must be below `Normal`, and
+    `Normal` cannot be lowered to or below a sale that has not ended.
+  - `Currency` is required next to an amount. The check shows the USD price that will be saved: `25.00 (100.00 SAR)`.
+  - Dates are UTC. A `Sale End` without a time means the whole day. A row with a `Sale Price` describes the whole sale (a blank date
+    is open-ended); dates without one move the current sale.
+  - `ClearFields`: `Sale Price` (ends the sale), `Elite Price`, `Compare-at Price`, `Cost Price`. `Normal Price` cannot be cleared.
+  - The cost column needs `Catalog.Inventory.ViewCosts`: without it the export leaves it empty and the import refuses it.
+- An export from the products page covers the ticked products, else everything the filters match on every page, else the catalog.
+
 ## References and new records
 
 - An unknown category, internal category, option group or parent is reported on its row. It is created only when the admin
