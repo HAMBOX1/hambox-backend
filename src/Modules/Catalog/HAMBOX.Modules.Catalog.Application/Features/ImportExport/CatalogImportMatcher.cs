@@ -62,7 +62,7 @@ public static partial class CatalogImportMatcher
         CatalogDuplicateStrategy strategy = CatalogDuplicateStrategy.Update,
         IReadOnlyList<CatalogImportRowOverride>? rowOverrides = null)
     {
-        var warnings = new List<string>();
+        var warnings = new List<string>(package.Warnings);
 
         // ---------- Categories ----------
         var existingCategories = await db.Categories.AsNoTracking()

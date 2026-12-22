@@ -20,6 +20,41 @@ internal static class ClientSheets
 
     public static bool IsStockSheet(List<Dictionary<string, string>> rows) => rows.Count > 0 && rows[0].ContainsKey("StockData");
 
+    /// <summary>
+    /// The filled columns of a client sheet that nothing reads. Without a word about them a price typed in the Products sheet
+    /// looks imported when it never was. The older layouts are left alone: they always carried columns of their own.
+    /// </summary>
+    public static IReadOnlyList<string> UnusedColumns(CatalogImportEntityType type, List<Dictionary<string, string>> rows)
+    {
+        string[]? known = type switch
+        {
+            CatalogImportEntityType.Categories when IsCategorySheet(rows) => [.. ClientSheetsWriter.CategoryHeaders, "ClearFields", "ParentSlug"],
+            CatalogImportEntityType.Products when IsProductSheet(rows) => [.. ClientSheetsWriter.ProductHeaders, "CategorySlug"],
+            CatalogImportEntityType.Pricing => [.. ClientSheetsWriter.PricingHeaders, "CostPrice", "NormalPrice", "SalePrice", "ElitePrice"],
+            CatalogImportEntityType.Codes when IsStockSheet(rows) => ClientSheetsWriter.StockHeaders,
+            _ => null,
+        };
+        if (known is null)
+        {
+            return [];
+        }
+
+        var unused = rows.SelectMany(r => r).Where(c => c.Value.Length > 0 && c.Key != CatalogImportParser.RowKey).Select(c => c.Key)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Except(known, StringComparer.OrdinalIgnoreCase).ToList();
+        if (unused.Count == 0)
+        {
+            return [];
+        }
+
+        var prices = type == CatalogImportEntityType.Products
+            && unused.Exists(c => c.Contains("price", StringComparison.OrdinalIgnoreCase) || c.Contains("cost", StringComparison.OrdinalIgnoreCase));
+        return
+        [
+            $"These columns are not used by this sheet, so their values are ignored: {string.Join(", ", unused)}."
+            + (prices ? " Prices are imported from the Pricing sheet." : string.Empty),
+        ];
+    }
+
     private static string Get(Dictionary<string, string> row, params string[] keys) =>
         keys.Select(k => row.GetValueOrDefault(k, string.Empty)).FirstOrDefault(v => v.Length > 0) ?? string.Empty;
 

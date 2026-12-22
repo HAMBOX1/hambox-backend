@@ -598,4 +598,32 @@ public sealed class ClientSheetsTests
         Assert.False(category.IsDraft);
         Assert.True(category.IsActive);
     }
+
+    private static async Task<ParsedCatalogPackage> ParseAsync(CatalogImportEntityType type, string sheet, string[] headers, params object?[][] rows) =>
+        await Parser.ParseAsync(new MemoryStream(Workbook(sheet, headers, rows)), CatalogPackageFormat.Xlsx, type, null, CancellationToken.None);
+
+    [Fact]
+    public async Task FilledColumnsTheSheetDoesNotUse_AreReported()
+    {
+        var package = await ParseAsync(
+            CatalogImportEntityType.Products, "Products", ["SKU", "NameEN", "RecordType", "Normal Price", "Colour", "Empty one"],
+            ["A-1", "Game", "Parent", "10", "", ""], ["A-2", "Game - EU", "Variant", "12", "Red", ""]);
+        var warning = Assert.Single(package.Warnings);
+        Assert.Contains("Normal Price, Colour", warning);
+        Assert.Contains("Pricing", warning);
+        Assert.DoesNotContain("Empty one", warning);
+    }
+
+    [Fact]
+    public async Task EveryColumnOfTheTemplates_IsKnown()
+    {
+        foreach (var (type, sheet, headers) in new[]
+        {
+            (CatalogImportEntityType.Products, "Products", ClientSheetsWriter.ProductHeaders), (CatalogImportEntityType.Categories, "Categories", ClientSheetsWriter.CategoryHeaders),
+            (CatalogImportEntityType.Pricing, "Pricing", ClientSheetsWriter.PricingHeaders), (CatalogImportEntityType.Codes, "Stock", ClientSheetsWriter.StockHeaders),
+        })
+        {
+            Assert.Empty((await ParseAsync(type, sheet, headers, [.. headers.Select(_ => (object?)"1")])).Warnings);
+        }
+    }
 }

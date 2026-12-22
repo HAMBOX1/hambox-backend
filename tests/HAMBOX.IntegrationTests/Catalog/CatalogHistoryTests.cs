@@ -147,7 +147,7 @@ public sealed class CatalogHistoryTests(CatalogImportHarness harness, ITestOutpu
         [
             nameof(DigitalInventoryCode), nameof(DeletedInventoryCode), nameof(InventoryBatch), nameof(InventoryReservation), nameof(InventoryAuditLog),
             nameof(InventorySupplier), "ProductDraft", "SearchQueryLog", "ProductViewEvent", "CatalogPackageJob", nameof(FilterImportLog), nameof(FilterListHistory),
-            nameof(CatalogOperation), nameof(CatalogChange), nameof(CatalogRestoreRun),
+            nameof(CatalogOperation), nameof(CatalogChange), nameof(CatalogRestoreRun), "CatalogBulkEditRun",
         ];
         await using var db = harness.NewContext();
         Assert.Empty(db.Model.GetEntityTypes().Select(t => t.ClrType.Name).Except(leftOut).Except(CatalogHistoryModel.Types.Keys));

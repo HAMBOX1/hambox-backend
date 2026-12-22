@@ -46,7 +46,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
             if (ClientSheets.IsProductSheet(primaryRows))
             {
                 return MergeClientExtras(
-                    ClientProducts(primaryRows),
+                    ToPackage(entityType, primaryRows, [], [], [], []),
                     ReadSheetRows(FindSheet(workbook, "Variant Groups")),
                     ReadSheetRows(FindSheet(workbook, "Variant Options")));
             }
@@ -76,6 +76,17 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
     }
 
     private static ParsedCatalogPackage ToPackage(
+        CatalogImportEntityType entityType,
+        List<Dictionary<string, string>> primaryRows,
+        List<Dictionary<string, string>> optionGroupRows,
+        List<Dictionary<string, string>> optionRows,
+        List<Dictionary<string, string>> variantRows,
+        List<Dictionary<string, string>> codeRows) => Rows(entityType, primaryRows, optionGroupRows, optionRows, variantRows, codeRows) with
+    {
+        Warnings = ClientSheets.UnusedColumns(entityType, primaryRows),
+    };
+
+    private static ParsedCatalogPackage Rows(
         CatalogImportEntityType entityType,
         List<Dictionary<string, string>> primaryRows,
         List<Dictionary<string, string>> optionGroupRows,

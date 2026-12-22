@@ -143,6 +143,9 @@ public sealed record ParsedCatalogPackage(
     public static ParsedCatalogPackage Empty { get; } = new(
         [], [], [], [], [], [], [],
         new Dictionary<string, byte[]>(), false, [], []);
+
+    /// <summary>What the admin should know about the file itself, such as filled columns nothing reads.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
 }
 
 // ---------- Validation report (Step 2 of the wizard) ----------
