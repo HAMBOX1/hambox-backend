@@ -21,7 +21,8 @@ public sealed record BulkProductSelection(
     string? SearchTerm,
     ProductStatus? Status,
     Guid? CategoryId,
-    bool SelectAllMatching);
+    bool SelectAllMatching,
+    Guid? CollectionId = null);
 
 /// <summary>
 /// Resolves a <see cref="BulkProductSelection"/> to a concrete id list, shared by every bulk
@@ -46,27 +47,9 @@ internal static class BulkProductSelectionResolver
             return Result.Failure<IReadOnlyList<Guid>>(CatalogErrors.ProductBulkEmpty);
         }
 
-        var query = db.Products.AsNoTracking();
-
-        if (!string.IsNullOrWhiteSpace(selection.SearchTerm))
-        {
-            query = query.Where(p => p.NameAr.Contains(SearchInput.Clean(selection.SearchTerm)!) ||
-                                     p.NameEn.Contains(SearchInput.Clean(selection.SearchTerm)!) ||
-                                     p.DescriptionAr.Contains(SearchInput.Clean(selection.SearchTerm)!) ||
-                                     p.DescriptionEn.Contains(SearchInput.Clean(selection.SearchTerm)!));
-        }
-
-        if (selection.Status.HasValue)
-        {
-            query = query.Where(p => p.Status == selection.Status.Value);
-        }
-
-        if (selection.CategoryId.HasValue)
-        {
-            query = query.Where(p =>
-                p.CategoryId == selection.CategoryId.Value ||
-                p.AdditionalCategories.Any(pc => pc.CategoryId == selection.CategoryId.Value));
-        }
+        // The same rules as the admin list, so "all matching" is exactly the count the admin saw.
+        var query = ProductQueryFilters.ApplyBaseFilters(
+            db.Products.AsNoTracking(), selection.SearchTerm, selection.CategoryId, selection.Status, selection.CollectionId, db: db);
 
         var ids = await query.Select(p => p.Id).Take(MaxMatches + 1).ToListAsync(cancellationToken);
 

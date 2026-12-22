@@ -108,7 +108,7 @@ internal sealed class BulkProductsCommandHandler : IRequestHandler<BulkProductsC
         }
 
         var selection = new BulkProductSelection(
-            request.ProductIds, request.SearchTerm, request.Status, request.CategoryId, request.SelectAllMatching);
+            request.ProductIds, request.SearchTerm, request.Status, request.CategoryId, request.SelectAllMatching, request.CollectionId);
 
         var resolved = await BulkProductSelectionResolver.ResolveAsync(_db, selection, cancellationToken);
         if (resolved.IsFailure)

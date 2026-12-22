@@ -159,6 +159,38 @@ public sealed class BulkProductOperationsTests
         Assert.All(await db.Products.ToListAsync(), p => Assert.Equal((decimal)expected, p.Price));
     }
 
+    /// <summary>"Select all matching" has to mean the products on the admin's screen: every filter of the list, read the same way.</summary>
+    [Theory]
+    [InlineData("internal category")]
+    [InlineData("category")]
+    [InlineData("search by SKU")]
+    [InlineData("parked duplicate")]
+    public async Task SelectAllMatching_PicksExactlyWhatTheListShows(string filter)
+    {
+        var (db, _, categoryB, products) = await SeedAsync();
+        var collection = HAMBOX.Modules.Catalog.Domain.Collections.ProductCollection.Create("Internal");
+        db.ProductCollections.Add(collection);
+        db.ProductCollectionItems.Add(products[0].AddToCollection(collection.Id)!);
+        products[0].ChangeCategory(categoryB.Id);
+        db.ProductVariants.Add(ProductVariant.Create(products[0].Id, "ONLY-THIS-ONE"));
+        if (filter == "parked duplicate")
+        {
+            products[1].SetPendingMerge(products[0].Id);
+            products[2].SetPendingMerge(products[0].Id);
+        }
+
+        await db.SaveChangesAsync();
+
+        var resolved = await BulkProductSelectionResolver.ResolveAsync(
+            db,
+            new BulkProductSelection(
+                null, filter == "search by SKU" ? "ONLY-THIS-ONE" : null, null, filter == "category" ? categoryB.Id : null, true,
+                filter == "internal category" ? collection.Id : null),
+            CancellationToken.None);
+
+        Assert.Equal([products[0].Id], resolved.Value);
+    }
+
     [Fact]
     public async Task SelectAllMatching_ResolvesTheFilterServerSide()
     {

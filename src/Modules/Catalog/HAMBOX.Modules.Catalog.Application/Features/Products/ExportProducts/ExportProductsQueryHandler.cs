@@ -29,7 +29,8 @@ internal sealed class ExportProductsQueryHandler : IRequestHandler<ExportProduct
             request.Request.SearchTerm,
             request.Request.Status,
             request.Request.CategoryId,
-            request.Request.SelectAllMatching);
+            request.Request.SelectAllMatching,
+            request.Request.CollectionId);
 
         var resolved = await BulkProductSelectionResolver.ResolveAsync(_db, selection, cancellationToken);
         if (resolved.IsFailure)

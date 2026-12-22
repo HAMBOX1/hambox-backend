@@ -34,7 +34,8 @@ public sealed record BulkProductsRequest(
     int? MaxQuantityPerOrder = null,
     int? MaxQuantityPerUserPerDay = null,
     bool RequiresManualReview = false,
-    bool ExemptMembers = false);
+    bool ExemptMembers = false,
+    Guid? CollectionId = null);
 
 public sealed record BulkProductsResultDto(int SuccessCount, int ErrorCount, IReadOnlyList<string> Errors);
 

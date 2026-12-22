@@ -12,7 +12,8 @@ public sealed record BulkDeleteProductsRequest(
     string? SearchTerm,
     ProductStatus? Status,
     Guid? CategoryId,
-    bool SelectAllMatching);
+    bool SelectAllMatching,
+    Guid? CollectionId = null);
 
 public sealed record BulkDeleteProductsCommand(BulkDeleteProductsRequest Request)
     : IRequest<Result<BulkProductsResultDto>>;

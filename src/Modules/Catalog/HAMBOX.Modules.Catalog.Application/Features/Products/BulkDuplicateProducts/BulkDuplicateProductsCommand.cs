@@ -13,7 +13,8 @@ public sealed record BulkDuplicateProductsRequest(
     ProductStatus? Status,
     Guid? CategoryId,
     bool SelectAllMatching,
-    string? NameSuffix);
+    string? NameSuffix,
+    Guid? CollectionId = null);
 
 public sealed record BulkDuplicateProductsCommand(BulkDuplicateProductsRequest Request)
     : IRequest<Result<BulkProductsResultDto>>;

@@ -11,7 +11,8 @@ public sealed record ExportProductsRequest(
     string? SearchTerm,
     ProductStatus? Status,
     Guid? CategoryId,
-    bool SelectAllMatching);
+    bool SelectAllMatching,
+    Guid? CollectionId = null);
 
 public sealed record ExportProductsDto(string FileName, string ContentType, byte[] Content);
 
