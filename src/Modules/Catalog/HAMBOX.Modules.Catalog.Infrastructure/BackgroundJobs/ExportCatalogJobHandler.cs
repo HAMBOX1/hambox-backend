@@ -51,6 +51,21 @@ internal sealed class ExportCatalogJobHandler(
                 return;
             }
 
+            if (payload.EntityType == CatalogImportEntityType.Pricing)
+            {
+                var prices = await BuildPackageAsync(payload with
+                {
+                    Options = payload.Options with
+                    {
+                        IncludeVariants = true, IncludeCategories = false, IncludeCollections = false, IncludeImages = false, IncludeDigitalCodes = false,
+                    },
+                }, cancellationToken);
+                await SaveFileAsync(
+                    job, context, ClientSheetsWriter.Sheet(payload.EntityType, prices), $"pricing-{DateTime.UtcNow:yyyyMMddHHmmss}.xlsx",
+                    XlsxContentType, prices.Prices?.Count ?? 0, cancellationToken);
+                return;
+            }
+
             var package = await BuildPackageAsync(payload, cancellationToken);
             await ReportProgress(job, context, 40, cancellationToken);
 
@@ -341,7 +356,8 @@ internal sealed class ExportCatalogJobHandler(
             }
 
             var vIndex = 0;
-            foreach (var variant in variants)
+            var productById = products.ToDictionary(p => p.Id);
+            foreach (var variant in variants.OrderBy(v => productById[v.ProductId].NameEn, StringComparer.OrdinalIgnoreCase).ThenBy(v => v.ProductId).ThenBy(v => v.SortOrder).ThenBy(v => v.Sku))
             {
                 vIndex++;
                 var selectedValues = variant.SelectedOptions
@@ -363,11 +379,16 @@ internal sealed class ExportCatalogJobHandler(
                     variant.PriceOverride, variant.ComparePrice, variant.Status.ToString(), variant.LowStockThreshold,
                     variant.MembershipPlanId, selectedValues, variant.DescriptionHtml,
                     CatalogImportOperation.Auto, false, variant.SortOrder, selectedPairs, null, null, Content(variant)));
+                var priced = productById[variant.ProductId];
+                var picked = selectedPairs.Select(p => p.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 priceRows.Add(new ParsedPriceRow(
                     vIndex, variant.Sku, "USD",
                     // What a variant costs is staff-only data: it travels only with the supplier/cost option, which needs ViewCosts.
                     options.IncludeSuppliers ? variant.CostPrice : null,
-                    variant.PriceOverride, variant.SalePrice, variant.MemberPrice, variant.SaleStartsOn, variant.SaleEndsOn));
+                    // A variant without a price of its own sells at the product's; the import knows that price is not a change.
+                    variant.PriceOverride ?? (priced.Price > 0 ? priced.Price : null), variant.SalePrice, variant.MemberPrice, variant.SaleStartsOn, variant.SaleEndsOn,
+                    ProductName: variant.NameEn ?? (picked.Count == 0 ? priced.NameEn : $"{priced.NameEn} - {string.Join(" - ", picked)}"),
+                    CompareAtPrice: variant.ComparePrice));
             }
 
             if (options.IncludeDigitalCodes)

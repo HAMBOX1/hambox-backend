@@ -266,10 +266,10 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
         return rows;
     }
 
-    /// <summary>A date cell is read as an ISO date-time, so it parses the same whatever the sheet's display format is.</summary>
+    /// <summary>A date cell is read as an ISO date-time, so it parses the same whatever the sheet's display format is. Excel keeps a time as a fraction of a day, hence the rounding.</summary>
     private static string CellText(IXLCell cell) =>
         cell.DataType == XLDataType.DateTime
-            ? cell.GetDateTime().ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)
+            ? cell.GetDateTime().AddMilliseconds(500).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)
             : cell.GetString().Trim();
 
     private static List<Dictionary<string, string>> ReadCsvRows(Stream stream)

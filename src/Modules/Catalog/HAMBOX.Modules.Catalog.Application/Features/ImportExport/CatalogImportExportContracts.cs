@@ -140,7 +140,12 @@ public sealed record ParsedCodeRow(
 public sealed record ParsedPriceRow(
     int RowNumber, string Sku, string Currency, decimal? CostPrice, decimal? NormalPrice, decimal? SalePrice,
     decimal? ElitePrice, DateTimeOffset? SaleStart, DateTimeOffset? SaleEnd, string? ParseError = null,
-    string? ProductName = null);
+    string? ProductName = null, decimal? CompareAtPrice = null, IReadOnlyList<string>? ClearFields = null)
+{
+    /// <summary>What <see cref="CatalogImportMatcher"/> found this row to change, in US dollars.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<CatalogPriceTarget>? Targets { get; init; }
+}
 
 public sealed record ParsedSupplierMappingRow(
     string ProductImportKey, string SupplierCode, string ExternalProductId, string? ExternalSku,

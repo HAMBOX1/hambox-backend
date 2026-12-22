@@ -242,6 +242,13 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         public bool Has(string permission) => allowed.Contains(permission);
     }
 
+    /// <summary>Units per US dollar; EGP is left out so that a missing rate can be tested.</summary>
+    private sealed class Rates : HAMBOX.Modules.Catalog.Application.Abstractions.ICatalogExchangeRates
+    {
+        public Task<IReadOnlyDictionary<string, decimal>> GetAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<string, decimal>>(new Dictionary<string, decimal> { ["SAR"] = 4m, ["EUR"] = 0.8m });
+    }
+
     /// <summary>What the last imports told Suppliers and Commerce about moved variants.</summary>
     internal ProductMergeTests.RecordingRelocator Relocator { get; } = new();
 
@@ -256,7 +263,8 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         CatalogImportMode mode = CatalogImportMode.Upsert,
         bool checkFingerprint = true,
         Func<Task>? betweenPreviewAndRun = null,
-        int runs = 1)
+        int runs = 1,
+        bool seesCosts = true)
     {
         var parser = new CatalogImportParser(null!);
         Guid jobId;
@@ -272,7 +280,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         CatalogImportValidationReport report;
         await using (var db = NewContext())
         {
-            var result = await new ValidateCatalogImportQueryHandler(db, _files, parser)
+            var result = await new ValidateCatalogImportQueryHandler(db, _files, parser, new Permissions(seesCosts), new Rates())
                 .Handle(new ValidateCatalogImportQuery(jobId, null, Corrections: corrections, Mode: mode, Strategy: strategy, RowOverrides: rowOverrides), CancellationToken.None);
             Assert.True(result.IsSuccess);
             report = result.Value;
@@ -289,12 +297,12 @@ public sealed class CatalogImportHarness : IAsyncLifetime
             await using var suppliers = NewSuppliers();
             await using var db = NewContext(operation);
             var handler = new ExecuteCatalogImportJobHandler(
-                new JsonJobSerializer(), db, suppliers, new CatalogSuppliersTransactionService(db, suppliers), _files, parser, null!, null!,
+                new JsonJobSerializer(), db, suppliers, new CatalogSuppliersTransactionService(db, suppliers), _files, parser, null!, new Rates(),
                 new VariantSupplierLinkMover(suppliers, db, operation), Relocator, operation,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<ExecuteCatalogImportJobHandler>.Instance);
             var payload = new ExecuteCatalogImportJobPayload(
                 jobId, strategy, new CatalogPackageOptions(), null, Corrections: corrections, RowOverrides: rowOverrides, AllowPartial: allowPartial, Mode: mode,
-                ExpectedFingerprint: checkFingerprint ? report.Fingerprint : null);
+                ExpectedFingerprint: checkFingerprint ? report.Fingerprint : null, AllowCosts: seesCosts);
             try
             {
                 await handler.HandleAsync(payload, new JobContext(jobId), CancellationToken.None);
@@ -325,7 +333,8 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         db.CatalogPackageJobs.Add(job);
         await db.SaveChangesAsync();
         jobId = job.Id;
-        var handler = new ExportCatalogJobHandler(new JsonJobSerializer(), db, null!, _files, null!, null!, null!);
+        await using var suppliers = NewSuppliers();
+        var handler = new ExportCatalogJobHandler(new JsonJobSerializer(), db, suppliers, _files, null!, null!, null!);
         await handler.HandleAsync(
             new ExportCatalogJobPayload(jobId, productIds ?? [], CatalogPackageFormat.Xlsx, options ?? new CatalogPackageOptions(), false, false, null, entityType, recordIds),
             new JobContext(jobId), CancellationToken.None);

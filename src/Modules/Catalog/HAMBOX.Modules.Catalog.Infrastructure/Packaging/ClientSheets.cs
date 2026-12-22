@@ -9,7 +9,7 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.Packaging;
 /// <see cref="ParsedCatalogPackage"/> shape. A sheet is told apart from the older layouts by one header only the client's
 /// has (<c>CategoryKey</c>, <c>RecordType</c>, <c>StockData</c>), so older files keep importing.
 /// </summary>
-internal static class ClientSheets
+internal static partial class ClientSheets
 {
     private static readonly char[] ListSeparators = [';', '|', ','];
 
@@ -31,7 +31,7 @@ internal static class ClientSheets
             CatalogImportEntityType.Categories when IsCategorySheet(rows) => [.. ClientSheetsWriter.CategoryHeaders, "ClearFields", "ParentSlug"],
             CatalogImportEntityType.Products when IsProductSheet(rows) => [.. ClientSheetsWriter.ProductHeaders, "CategorySlug"],
             CatalogImportEntityType.Collections when rows.Count > 0 && rows[0].ContainsKey("Key") => [.. ClientSheetsWriter.InternalCategoryHeaders, "ParentName"],
-            CatalogImportEntityType.Pricing => [.. ClientSheetsWriter.PricingHeaders, "CostPrice", "NormalPrice", "SalePrice", "ElitePrice"],
+            CatalogImportEntityType.Pricing => [.. ClientSheetsWriter.PricingHeaders, "CostPrice", "NormalPrice", "SalePrice", "ElitePrice", "ComparePrice"],
             CatalogImportEntityType.Codes when IsStockSheet(rows) => ClientSheetsWriter.StockHeaders,
             _ => null,
         };
@@ -321,9 +321,17 @@ internal static class ClientSheets
 
     // ---------- Pricing ----------
 
+    private static readonly string[] AmountColumns =
+        ["Cost Price", "CostPrice", "Normal Price", "NormalPrice", "Sale Price", "SalePrice", "Elite Price", "ElitePrice", "Compare-at Price", "ComparePrice"];
+
+    private static readonly string[] PriceColumns = [.. AmountColumns, "Sale Start", "Sale End"];
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^-?\d{1,3}(,\d{3})+(\.\d+)?$")]
+    private static partial System.Text.RegularExpressions.Regex Thousands();
+
     public static List<ParsedPriceRow> Pricing(List<Dictionary<string, string>> rows) =>
         rows.Select((r, i) => (r, i))
-            .Where(x => Get(x.r, "SKU").Length > 0)
+            .Where(x => Get(x.r, "SKU").Length > 0 || PriceColumns.Any(c => Get(x.r, c).Length > 0))
             .Select(x =>
             {
                 var r = x.r;
@@ -337,7 +345,8 @@ internal static class ClientSheets
                         return null;
                     }
 
-                    if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var value))
+                    // "12,5" must not become 125: a comma is only read between thousands.
+                    if ((!text.Contains(',') || Thousands().IsMatch(text)) && decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var value))
                     {
                         return value;
                     }
@@ -364,17 +373,19 @@ internal static class ClientSheets
                 }
 
                 var currency = Get(r, "Currency").ToUpperInvariant();
+                var hasAmount = AmountColumns.Any(c => Get(r, c).Length > 0);
+                if (Get(r, "SKU").Length == 0)
+                {
+                    error.Add("This row has prices but no SKU, so there is no variant to give them to.");
+                }
+
                 return new ParsedPriceRow(
-                    x.i + 1, Get(r, "SKU"), currency.Length == 0 ? "USD" : currency,
+                    CatalogImportParser.RowNumber(r, x.i), Get(r, "SKU"), currency.Length == 0 && !hasAmount ? "USD" : currency,
                     Amount("Cost Price", "CostPrice"), Amount("Normal Price", "NormalPrice"), Amount("Sale Price", "SalePrice"),
-                    Amount("Elite Price", "ElitePrice"), When("Sale Start"), EndOfDay(When("Sale End")),
-                    error.Count == 0 ? null : string.Join(' ', error));
+                    Amount("Elite Price", "ElitePrice"), When("Sale Start"), When("Sale End") is { } end ? CatalogSaleWindow.ReadEnd(end) : null,
+                    error.Count == 0 ? null : string.Join(' ', error), null, Amount("Compare-at Price", "ComparePrice"), List(Get(r, "ClearFields")));
             })
             .ToList();
-
-    /// <summary>A Sale End typed as a day means the whole day: the sale runs to its last second.</summary>
-    private static DateTimeOffset? EndOfDay(DateTimeOffset? end) =>
-        end is { } value && value.TimeOfDay == TimeSpan.Zero ? value.AddDays(1).AddSeconds(-1) : end;
 
     // ---------- Stock ----------
 

@@ -15,6 +15,7 @@ public sealed record ExportCatalogJobPayload(
     IReadOnlyList<Guid>? RecordIds = null);
 
 /// <summary>Enqueued by <c>ExecuteCatalogImportCommandHandler</c>, consumed by the Infrastructure job handler.</summary>
+/// <param name="AllowCosts">Whether whoever started it may see costs: the job itself runs as nobody.</param>
 public sealed record ExecuteCatalogImportJobPayload(
     Guid PackageJobId,
     CatalogDuplicateStrategy Strategy,
@@ -25,4 +26,5 @@ public sealed record ExecuteCatalogImportJobPayload(
     IReadOnlyList<CatalogImportRowOverride>? RowOverrides = null,
     bool AllowPartial = false,
     CatalogImportMode Mode = CatalogImportMode.Upsert,
-    string? ExpectedFingerprint = null);
+    string? ExpectedFingerprint = null,
+    bool AllowCosts = false);

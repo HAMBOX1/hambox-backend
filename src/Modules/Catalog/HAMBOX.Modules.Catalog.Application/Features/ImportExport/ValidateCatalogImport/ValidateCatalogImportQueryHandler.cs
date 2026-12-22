@@ -1,6 +1,7 @@
 using HAMBOX.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Errors;
+using HAMBOX.Modules.Catalog.Application.Services;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Packaging;
 using HAMBOX.SharedKernel.Results;
@@ -12,7 +13,9 @@ namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport.ValidateCatal
 internal sealed class ValidateCatalogImportQueryHandler(
     ICatalogDbContext dbContext,
     IFileStorage fileStorage,
-    ICatalogImportParser parser)
+    ICatalogImportParser parser,
+    ICurrentUserPermissions permissions,
+    ICatalogExchangeRates exchangeRates)
     : IRequestHandler<ValidateCatalogImportQuery, Result<CatalogImportValidationReport>>
 {
     public async Task<Result<CatalogImportValidationReport>> Handle(
@@ -56,7 +59,8 @@ internal sealed class ValidateCatalogImportQueryHandler(
 
         // The same call the job makes, so what is shown here is what runs.
         var plan = await CatalogImportPlanner.PlanAsync(
-            package, dbContext, request.SkuStrategy, request.Mode, request.Strategy, request.Corrections, request.RowOverrides, cancellationToken);
+            package, dbContext, request.SkuStrategy, request.Mode, request.Strategy, request.Corrections, request.RowOverrides,
+            permissions.Has(CatalogPermissions.ViewCosts), exchangeRates, cancellationToken);
         var report = CatalogImportMatcher.ToReport(job.Id, job.Format, job.EntityType, plan);
 
         return Result.Success(report);

@@ -61,7 +61,8 @@ public static partial class CatalogImportMatcher
         ParsedCatalogPackage package, ICatalogDbContext db, CatalogSkuStrategy skuStrategy, CancellationToken cancellationToken,
         CatalogImportMode mode = CatalogImportMode.Upsert,
         CatalogDuplicateStrategy strategy = CatalogDuplicateStrategy.Update,
-        IReadOnlyList<CatalogImportRowOverride>? rowOverrides = null)
+        IReadOnlyList<CatalogImportRowOverride>? rowOverrides = null,
+        CatalogPriceContext? pricing = null)
     {
         var warnings = new List<string>(package.Warnings);
 
@@ -303,80 +304,7 @@ public static partial class CatalogImportMatcher
                 : new(row, CatalogImportRowStatus.New, null, [], []));
         }
 
-        // ---------- Prices (the Pricing sheet: one line per variant SKU) ----------
-        var existingPricing = await db.ProductVariants.AsNoTracking()
-            .Select(v => new { v.Sku, v.PriceOverride, v.CostPrice, v.MemberPrice, v.SalePrice })
-            .ToListAsync(cancellationToken);
-        var pricingBySku = existingPricing.ToDictionary(v => v.Sku, StringComparer.OrdinalIgnoreCase);
-        var skusInFile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var priceRows = new List<CatalogImportPlanRow<ParsedPriceRow>>();
-        foreach (var row in package.Prices ?? [])
-        {
-            var errors = new List<string>();
-            var fieldIssues = new List<CatalogImportFieldIssue>();
-            if (row.ParseError is not null)
-            {
-                errors.Add(row.ParseError);
-            }
-
-            if (!pricingBySku.TryGetValue(row.Sku, out var current))
-            {
-                errors.Add($"Variant '{row.Sku}' was not found.");
-                fieldIssues.Add(new("SKU", row.Sku, "UnknownVariant"));
-            }
-
-            if (!skusInFile.Add(row.Sku))
-            {
-                errors.Add($"SKU '{row.Sku}' appears more than once in the file.");
-            }
-
-            if (!PriceCurrencies.Contains(row.Currency, StringComparer.OrdinalIgnoreCase))
-            {
-                errors.Add($"Currency must be one of {string.Join(", ", PriceCurrencies)}.");
-            }
-
-            foreach (var (label, amount) in new[] { ("Cost Price", row.CostPrice), ("Normal Price", row.NormalPrice), ("Sale Price", row.SalePrice), ("Elite Price", row.ElitePrice) })
-            {
-                if (amount is < 0 or > ProductPublishGuard.MaxPrice)
-                {
-                    errors.Add($"{label} must be between 0 and {ProductPublishGuard.MaxPrice:N0}.");
-                }
-            }
-
-            if (row.NormalPrice is <= 0)
-            {
-                errors.Add("Normal Price must be greater than zero.");
-            }
-
-            if (row.SalePrice is not null && row.NormalPrice is { } normal && row.SalePrice >= normal)
-            {
-                errors.Add("Sale Price must be lower than the Normal Price.");
-            }
-
-            if (row.SaleStart is { } start && row.SaleEnd is { } end && end < start)
-            {
-                errors.Add("Sale End must not be before Sale Start.");
-            }
-
-            if (row.SalePrice is null && (row.SaleStart is not null || row.SaleEnd is not null))
-            {
-                warnings.Add($"SKU '{row.Sku}': sale dates were ignored because there is no Sale Price.");
-            }
-
-            if (errors.Count > 0 || current is null)
-            {
-                priceRows.Add(new(row, CatalogImportRowStatus.Invalid, null, errors, fieldIssues));
-                continue;
-            }
-
-            // Only a USD row can be compared exactly; a row in another currency is converted at run time, so it is always "updated".
-            var unchanged = string.Equals(row.Currency, "USD", StringComparison.OrdinalIgnoreCase)
-                && (row.CostPrice is null || row.CostPrice == current.CostPrice)
-                && (row.NormalPrice is null || row.NormalPrice == current.PriceOverride)
-                && (row.ElitePrice is null || row.ElitePrice == current.MemberPrice)
-                && row.SalePrice is null;
-            priceRows.Add(new(row, unchanged ? CatalogImportRowStatus.Duplicate : CatalogImportRowStatus.Updated, null, [], []));
-        }
+        var priceRows = await PlanPricesAsync(db, package.Prices ?? [], pricing ?? new CatalogPriceContext(), warnings, cancellationToken);
 
         // ---------- Supplier mappings: lighter-touch pass-through ----------
         var supplierMappingRows = package.SupplierMappings.Select(row =>

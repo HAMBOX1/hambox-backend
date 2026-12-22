@@ -500,8 +500,8 @@ public sealed class ClientSheetsTests
         async Task<CatalogPriceApplyResult> RunAsync(params ParsedPriceRow[] rows)
         {
             var plan = await CatalogImportMatcher.BuildPlanAsync(
-                ParsedCatalogPackage.Empty with { Prices = rows }, db, CatalogSkuStrategy.UseImportedSku, CancellationToken.None);
-            return await CatalogPriceApplier.ApplyAsync(db, plan.Prices!, rates, CancellationToken.None);
+                ParsedCatalogPackage.Empty with { Prices = rows }, db, CatalogSkuStrategy.UseImportedSku, CancellationToken.None, pricing: new(Rates: rates));
+            return await CatalogPriceApplier.ApplyAsync(db, plan.Prices!, CancellationToken.None);
         }
 
         var first = await RunAsync(new ParsedPriceRow(1, "GAME-1", "SAR", 40m, 80m, 60m, 56m, day, day.AddDays(30)));
@@ -520,7 +520,7 @@ public sealed class ClientSheetsTests
         var third = await RunAsync(new ParsedPriceRow(1, "GAME-1", "USD", null, null, 25m, null, null, null));
 
         Assert.Equal(0, third.Updated);
-        Assert.Contains("lower than the normal price", third.Errors.Single());
+        Assert.Contains("lower than the Normal Price", third.Errors.Single());
         Assert.Equal(15m, variant.SalePrice);
 
         var noRate = await RunAsync(new ParsedPriceRow(1, "GAME-1", "EUR", 1m, null, null, null, null, null));

@@ -29,7 +29,7 @@ internal static class ClientSheetsWriter
         ["ProductImportKey", "GroupKey", "Value", "Label", "LabelAr", "SortOrder"];
 
     public static readonly string[] PricingHeaders =
-        ["Product Name", "Currency", "Cost Price", "Normal Price", "Sale Price", "Elite Price", "Normal Margin %", "Sale Margin %", "Elite Margin %", "Sale Start", "Sale End", "SKU"];
+        ["Product Name", "Currency", "Cost Price", "Normal Price", "Sale Price", "Elite Price", "Normal Margin %", "Sale Margin %", "Elite Margin %", "Sale Start", "Sale End", "SKU", "Compare-at Price", "ClearFields"];
 
     public static readonly string[] StockHeaders = ["SKU", "ProductName", "EntryMode", "StockData", "InternalNote"];
 
@@ -64,15 +64,7 @@ internal static class ClientSheetsWriter
                 Instructions(workbook, ProductNotes);
                 break;
             case CatalogImportEntityType.Pricing:
-                var pricing = workbook.Worksheets.Add("Pricing");
-                PricingHeader(pricing);
-                for (var row = PricingFirstRow; row < PricingFirstRow + PricingTemplateRows; row++)
-                {
-                    pricing.Cell(row, 2).Value = "USD";
-                    PricingRowFormat(pricing, row);
-                }
-
-                pricing.Range(PricingFirstRow, 2, DropdownLastRow, 2).CreateDataValidation().List(Quoted(lookups.Currencies), true);
+                WritePricing(workbook, [], [], PricingTemplateRows);
                 Instructions(workbook, PricingNotes);
                 break;
             default:
@@ -105,6 +97,11 @@ internal static class ClientSheetsWriter
             Finish(sheet);
             Instructions(workbook, InternalCategoryNotes);
         }
+        else if (entityType == CatalogImportEntityType.Pricing)
+        {
+            WritePricing(workbook, package.Prices ?? [], []);
+            Instructions(workbook, PricingNotes);
+        }
         else
         {
             var sheet = Header(workbook.Worksheets.Add("Categories"), CategoryHeaders);
@@ -125,32 +122,7 @@ internal static class ClientSheetsWriter
 
         WriteOptionSheets(workbook, package);
 
-        var pricing = workbook.Worksheets.Add("Pricing");
-        PricingHeader(pricing);
-        var prices = package.Prices ?? [];
-        for (var i = 0; i < prices.Count; i++)
-        {
-            var p = prices[i];
-            var row = PricingFirstRow + i;
-            pricing.Cell(row, 1).Value = p.ProductName ?? variantNames.GetValueOrDefault(p.Sku, string.Empty);
-            pricing.Cell(row, 2).Value = p.Currency;
-            SetAmount(pricing.Cell(row, 3), p.CostPrice);
-            SetAmount(pricing.Cell(row, 4), p.NormalPrice);
-            SetAmount(pricing.Cell(row, 5), p.SalePrice);
-            SetAmount(pricing.Cell(row, 6), p.ElitePrice);
-            if (p.SaleStart is { } start)
-            {
-                pricing.Cell(row, 10).Value = start.UtcDateTime.Date;
-            }
-
-            if (p.SaleEnd is { } end)
-            {
-                pricing.Cell(row, 11).Value = end.UtcDateTime.Date;
-            }
-
-            pricing.Cell(row, 12).Value = p.Sku;
-            PricingRowFormat(pricing, row);
-        }
+        WritePricing(workbook, package.Prices ?? [], variantNames);
 
         if (package.Codes.Count > 0)
         {
@@ -158,6 +130,55 @@ internal static class ClientSheetsWriter
         }
 
         return Save(workbook);
+    }
+
+    /// <summary>The Pricing sheet: the given prices, then blank rows ready to fill in.</summary>
+    private static void WritePricing(XLWorkbook workbook, IReadOnlyList<ParsedPriceRow> prices, Dictionary<string, string> variantNames, int blankRows = 0)
+    {
+        var pricing = workbook.Worksheets.Add("Pricing");
+        PricingHeader(pricing);
+        for (var i = 0; i < prices.Count; i++)
+        {
+            var p = prices[i];
+            var row = PricingFirstRow + i;
+            PricingRowFormat(pricing, row);
+            pricing.Cell(row, 1).Value = p.ProductName ?? variantNames.GetValueOrDefault(p.Sku, string.Empty);
+            pricing.Cell(row, 2).Value = p.Currency;
+            SetAmount(pricing.Cell(row, 3), p.CostPrice);
+            SetAmount(pricing.Cell(row, 4), p.NormalPrice);
+            SetAmount(pricing.Cell(row, 5), p.SalePrice);
+            SetAmount(pricing.Cell(row, 6), p.ElitePrice);
+            SetAmount(pricing.Cell(row, 13), p.CompareAtPrice);
+            if (p.SaleStart is { } start)
+            {
+                SetMoment(pricing.Cell(row, 10), CatalogSaleWindow.StartCell(start));
+            }
+
+            if (p.SaleEnd is { } end)
+            {
+                SetMoment(pricing.Cell(row, 11), CatalogSaleWindow.EndCell(end));
+            }
+
+            pricing.Cell(row, 12).Value = p.Sku;
+        }
+
+        for (var row = PricingFirstRow + prices.Count; row < PricingFirstRow + prices.Count + blankRows; row++)
+        {
+            pricing.Cell(row, 2).Value = "USD";
+            PricingRowFormat(pricing, row);
+        }
+
+        pricing.Range(PricingFirstRow, 2, Math.Max(DropdownLastRow, PricingFirstRow + prices.Count), 2)
+            .CreateDataValidation().List(Quoted(CatalogImportMatcher.PriceCurrencies), true);
+    }
+
+    private static void SetMoment(IXLCell cell, (DateTime Value, bool HasTime) moment)
+    {
+        cell.Value = DateTime.SpecifyKind(moment.Value, DateTimeKind.Unspecified);
+        if (moment.HasTime)
+        {
+            cell.Style.NumberFormat.Format = "yyyy-mm-dd hh:mm:ss";
+        }
     }
 
     private static void WriteCategories(IXLWorksheet sheet, ParsedCatalogPackage package)
@@ -404,7 +425,7 @@ internal static class ClientSheetsWriter
     private static void PricingHeader(IXLWorksheet sheet)
     {
         (string Text, int From, int To)[] banner =
-            [("PRODUCT DETAILS", 1, 2), ("COST", 3, 3), ("SELLING PRICES", 4, 6), ("MARGINS • AUTO", 7, 9), ("SALE PERIOD", 10, 11), ("SKU IDENTITY", 12, 12)];
+            [("PRODUCT DETAILS", 1, 2), ("COST", 3, 3), ("SELLING PRICES", 4, 6), ("MARGINS • AUTO", 7, 9), ("SALE PERIOD", 10, 11), ("SKU IDENTITY", 12, 12), ("OPTIONAL", 13, 14)];
         foreach (var (text, from, to) in banner)
         {
             var range = sheet.Range(1, from, 1, to);
@@ -433,6 +454,7 @@ internal static class ClientSheetsWriter
         sheet.Cell(row, 8).FormulaA1 = $"IF(OR(C{row}=\"\",E{row}=\"\",E{row}<=0),\"\",(E{row}-C{row})/E{row})";
         sheet.Cell(row, 9).FormulaA1 = $"IF(OR(C{row}=\"\",F{row}=\"\",F{row}<=0),\"\",(F{row}-C{row})/F{row})";
         sheet.Range(row, 3, row, 6).Style.NumberFormat.Format = "#,##0.00";
+        sheet.Cell(row, 13).Style.NumberFormat.Format = "#,##0.00";
         sheet.Range(row, 7, row, 9).Style.NumberFormat.Format = "0.00%";
         sheet.Range(row, 10, row, 11).Style.NumberFormat.Format = "yyyy-mm-dd";
     }
@@ -536,14 +558,16 @@ internal static class ClientSheetsWriter
     private static readonly (string, string, string)[] PricingNotes =
     [
         ("Product Name", "No", "For your reference only."),
-        ("Currency", "Yes", "USD, EUR, EGP or SAR. Amounts are converted to USD, the stored currency, at the current exchange rate."),
-        ("Cost Price", "No", "What the variant costs you."),
+        ("Currency", "Yes", "USD, EUR, EGP or SAR. Amounts are converted to USD, the stored currency, at the current exchange rate; the check shows the converted price before you import."),
+        ("Cost Price", "No", "What the variant costs you. Only staff allowed to see costs can fill it."),
         ("Normal Price", "No", "The regular selling price."),
         ("Sale Price", "No", "A temporary price below the Normal Price. Blank leaves the current sale as it is."),
         ("Elite Price", "No", "The price ELITE members pay."),
         ("Margin % columns", "No", "Calculated by the sheet. Ignored on import."),
-        ("Sale Start / Sale End", "No", "The days the Sale Price applies (both included). Leave blank for an open-ended sale; set Sale End to a past date to end it."),
-        ("SKU", "Yes", "The variant's SKU. A blank cell means 'leave that price as it is'."),
+        ("Sale Start / Sale End", "No", "The days the Sale Price applies (both included). Times are UTC. With a Sale Price, a blank date means open-ended; dates without a Sale Price move the current sale."),
+        ("SKU", "Yes", "The variant's SKU. A blank price cell means 'leave that price as it is'."),
+        ("Compare-at Price", "No", "The old price shown struck through next to the selling price."),
+        ("ClearFields", "No", "Prices to empty, separated by ';': Sale Price (ends the sale), Elite Price, Compare-at Price or Cost Price."),
     ];
 
     private static readonly (string, string, string)[] StockNotes =

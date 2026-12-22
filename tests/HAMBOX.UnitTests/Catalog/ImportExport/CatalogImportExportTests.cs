@@ -185,7 +185,7 @@ public sealed class CatalogImportExportTests
         await db.SaveChangesAsync();
 
         var handler = new ValidateCatalogImportQueryHandler(
-            db, new InMemoryUploads(csv), new CatalogImportParser(new HamboxPackageReader(Crypto)));
+            db, new InMemoryUploads(csv), new CatalogImportParser(new HamboxPackageReader(Crypto)), new HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions(), null!);
 
         var result = await handler.Handle(new ValidateCatalogImportQuery(job.Id, null), CancellationToken.None);
 
@@ -212,7 +212,7 @@ public sealed class CatalogImportExportTests
     {
         var db = TestCatalogDbContextFactory.Create();
         var handler = new ValidateCatalogImportQueryHandler(
-            db, new InMemoryUploads(string.Empty), new CatalogImportParser(new HamboxPackageReader(Crypto)));
+            db, new InMemoryUploads(string.Empty), new CatalogImportParser(new HamboxPackageReader(Crypto)), new HAMBOX.UnitTests.Commerce.TestDoubles.FakeCurrentUserPermissions(), null!);
 
         var result = await handler.Handle(new ValidateCatalogImportQuery(Guid.NewGuid(), null), CancellationToken.None);
 

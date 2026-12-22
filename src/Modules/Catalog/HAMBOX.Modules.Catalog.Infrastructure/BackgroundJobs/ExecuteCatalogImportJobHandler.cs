@@ -18,7 +18,6 @@ using HAMBOX.Modules.Catalog.Application.Features.History;
 using HAMBOX.Modules.Catalog.Domain.History;
 using HAMBOX.Modules.Catalog.Infrastructure.History;
 using HAMBOX.Modules.Catalog.Infrastructure.Persistence;
-using HAMBOX.Infrastructure.Currency;
 using HAMBOX.Modules.Suppliers.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
@@ -42,7 +41,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
     IFileStorage fileStorage,
     ICatalogImportParser parser,
     ICatalogPackageSecretProtector secretProtector,
-    CurrencyExchangeRateService exchangeRates,
+    ICatalogExchangeRates exchangeRates,
     IVariantSupplierLinkMover supplierLinks,
     ICommerceVariantRelocator commerceRelocator,
     CatalogOperationContext operation,
@@ -85,7 +84,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
             await context.ReportProgressAsync(20, cancellationToken);
 
             var plan = await CatalogImportPlanner.PlanAsync(
-                package, catalogDb, payload.SkuStrategy, payload.Mode, payload.Strategy, payload.Corrections, payload.RowOverrides, cancellationToken);
+                package, catalogDb, payload.SkuStrategy, payload.Mode, payload.Strategy, payload.Corrections, payload.RowOverrides,
+                payload.AllowCosts, exchangeRates, cancellationToken);
             if (payload.ExpectedFingerprint is { Length: > 0 } expected
                 && CatalogImportMatcher.ToReport(job.Id, job.Format, job.EntityType, plan).Fingerprint != expected)
             {
@@ -1096,10 +1096,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
     private async Task ApplyPricesAsync(
         IReadOnlyList<CatalogImportPlanRow<ParsedPriceRow>> prices, ImportRunSummary summary, CancellationToken cancellationToken)
     {
-        var rates = CatalogPriceApplier.NeedsRates(prices)
-            ? (await exchangeRates.GetRatesAsync(cancellationToken)).Rates
-            : new Dictionary<string, decimal>();
-        var result = await CatalogPriceApplier.ApplyAsync(catalogDb, prices, rates, cancellationToken);
+        var result = await CatalogPriceApplier.ApplyAsync(catalogDb, prices, cancellationToken);
         summary.Updated += result.Updated;
         summary.Skipped += result.Skipped;
         summary.Failed += result.Errors.Count;

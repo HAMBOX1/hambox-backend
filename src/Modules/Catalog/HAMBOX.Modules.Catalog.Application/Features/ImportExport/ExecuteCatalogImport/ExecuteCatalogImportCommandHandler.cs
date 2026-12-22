@@ -1,6 +1,8 @@
+using HAMBOX.Application.Abstractions;
 using HAMBOX.Application.BackgroundJobs;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Errors;
+using HAMBOX.Modules.Catalog.Application.Services;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Packaging;
 using HAMBOX.SharedKernel.Results;
@@ -12,7 +14,8 @@ namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport.ExecuteCatalo
 internal sealed class ExecuteCatalogImportCommandHandler(
     ICatalogDbContext dbContext,
     IBackgroundJobScheduler jobScheduler,
-    ICatalogPackageSecretProtector secretProtector)
+    ICatalogPackageSecretProtector secretProtector,
+    ICurrentUserPermissions permissions)
     : IRequestHandler<ExecuteCatalogImportCommand, Result<Guid>>
 {
     public async Task<Result<Guid>> Handle(ExecuteCatalogImportCommand request, CancellationToken cancellationToken)
@@ -37,7 +40,8 @@ internal sealed class ExecuteCatalogImportCommandHandler(
         var payload = new ExecuteCatalogImportJobPayload(
             job.Id, request.Strategy, request.Options, protectedPassword,
             request.SkuStrategy, request.Corrections, request.RowOverrides,
-            request.AllowPartial, request.Mode, request.ExpectedFingerprint);
+            request.AllowPartial, request.Mode, request.ExpectedFingerprint,
+            permissions.Has(CatalogPermissions.ViewCosts));
 
         var backgroundJobId = await jobScheduler.EnqueueAsync(
             CatalogJobTypes.ImportPackage,

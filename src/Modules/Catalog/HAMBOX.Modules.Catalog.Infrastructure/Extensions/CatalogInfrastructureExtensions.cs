@@ -63,6 +63,7 @@ public static class CatalogInfrastructureExtensions
 
         // Catalog import/export
         services.AddSingleton<ICatalogPackageSecretProtector, CatalogPackageSecretProtector>();
+        services.AddScoped<ICatalogExchangeRates, CatalogExchangeRates>();
         services.AddSingleton<IPackageCryptoService, PackageCryptoService>();
         services.AddScoped<IHamboxPackageWriter, HamboxPackageWriter>();
         services.AddSingleton<HAMBOX.Modules.Catalog.Application.Abstractions.IFilterSheetCodec, FilterSheetCodec>();

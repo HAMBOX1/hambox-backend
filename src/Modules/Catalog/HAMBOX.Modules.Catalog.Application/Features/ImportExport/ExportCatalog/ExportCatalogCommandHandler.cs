@@ -35,7 +35,7 @@ internal sealed class ExportCatalogCommandHandler(
 
         // One kind of record on its own is always the Excel sheet its import reads. Categories are not picked through products.
         var isSheet = request.EntityType != CatalogImportEntityType.FullPackage;
-        if (isSheet && request.EntityType is not (CatalogImportEntityType.Categories or CatalogImportEntityType.Collections))
+        if (isSheet && request.EntityType is not (CatalogImportEntityType.Categories or CatalogImportEntityType.Collections or CatalogImportEntityType.Pricing))
         {
             return Result.Failure<Guid>(CatalogErrors.ExportSheetNotSupported);
         }

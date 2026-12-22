@@ -19,12 +19,16 @@ public static class CatalogImportPlanner
         CatalogDuplicateStrategy strategy,
         IReadOnlyList<CatalogImportCorrection>? corrections,
         IReadOnlyList<CatalogImportRowOverride>? rowOverrides,
+        bool allowCosts,
+        ICatalogExchangeRates exchangeRates,
         CancellationToken cancellationToken)
     {
         package = CatalogImportCorrectionApplier.Apply(package, corrections);
         package = await CatalogImportLookupResolver.ResolveAsync(package, db, cancellationToken, corrections);
+        var converts = (package.Prices ?? []).Any(p => !p.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase));
+        var rates = converts ? await exchangeRates.GetAsync(cancellationToken) : null;
         var plan = await CatalogImportMatcher.BuildPlanAsync(
-            package, db, skuStrategy, cancellationToken, mode, strategy, rowOverrides);
+            package, db, skuStrategy, cancellationToken, mode, strategy, rowOverrides, new CatalogPriceContext(allowCosts, rates));
         return ApplyStrategy(plan, strategy, rowOverrides ?? []);
     }
 
