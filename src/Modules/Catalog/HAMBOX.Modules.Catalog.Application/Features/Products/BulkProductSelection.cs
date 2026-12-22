@@ -28,7 +28,7 @@ public sealed record BulkProductSelection(
 /// Resolves a <see cref="BulkProductSelection"/> to a concrete id list, shared by every bulk
 /// products handler so the filter semantics stay identical to <c>GetProductsQueryHandler</c>.
 /// </summary>
-internal static class BulkProductSelectionResolver
+public static class BulkProductSelectionResolver
 {
     private const int MaxMatches = 10000;
 

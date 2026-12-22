@@ -383,6 +383,12 @@ internal sealed class ActivateProductVariantCommandHandler : IRequestHandler<Act
             return Result.Failure(CatalogErrors.VariantNotFound);
         }
 
+        if (await _db.Products.FirstOrDefaultAsync(p => p.Id == variant.ProductId, cancellationToken) is { } product
+            && !Products.CatalogLifecycle.HasPrice(variant, product))
+        {
+            return Result.Failure(CatalogErrors.VariantNeedsPrice);
+        }
+
         variant.Activate();
         _db.InventoryAuditLogs.Add(InventoryAuditLog.Create(
             InventoryAuditAction.VariantUpdated,

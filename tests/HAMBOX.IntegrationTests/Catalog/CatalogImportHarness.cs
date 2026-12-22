@@ -6,9 +6,12 @@ using HAMBOX.Application.Variants;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport.ValidateCatalogImport;
+using HAMBOX.Modules.Catalog.Application.Features.BulkEdit;
 using HAMBOX.Modules.Catalog.Application.Features.History;
 using HAMBOX.Modules.Catalog.Application.Features.Products.MergeProducts;
+using HAMBOX.Modules.Catalog.Domain.BulkEdit;
 using HAMBOX.Modules.Catalog.Domain.History;
+using HAMBOX.Modules.Catalog.Infrastructure.BulkEdit;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Packaging;
 using HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs;
@@ -167,6 +170,48 @@ public sealed class CatalogImportHarness : IAsyncLifetime
             .HandleAsync(new RestoreCatalogJobPayload(run.Id), null!, CancellationToken.None);
         await using var check = NewContext();
         return await check.CatalogRestoreRuns.AsNoTracking().SingleAsync(r => r.Id == run.Id);
+    }
+
+    private static readonly HAMBOX.Infrastructure.Services.DateTimeProvider RealClock = new();
+
+    public async Task<BulkEditPlan> PreviewBulkEditAsync(BulkEditRequest request)
+    {
+        await using var db = NewContext();
+        return await new CatalogBulkEditor(db, new CatalogOperationContext(), new Permissions(true), RealClock).PreviewAsync(request, CancellationToken.None);
+    }
+
+    /// <summary>A confirmed bulk edit as the background worker runs it, <paramref name="times"/> times over.</summary>
+    public async Task<CatalogBulkEditRun> RunBulkEditAsync(BulkEditRequest request, string? fingerprint = null, int times = 1)
+    {
+        fingerprint ??= (await PreviewBulkEditAsync(request)).Fingerprint;
+        var run = CatalogBulkEditRun.Create(new StoredBulkEdit(request, fingerprint).Write(), "admin-1", "Test Admin", DateTimeOffset.UtcNow);
+        await using (var db = NewContext())
+        {
+            db.CatalogBulkEditRuns.Add(run);
+            await db.SaveChangesAsync();
+        }
+
+        for (var i = 0; i < times; i++)
+        {
+            var operation = new CatalogOperationContext();
+            await using var work = NewContext(operation);
+            await new HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs.BulkEditJobHandler(
+                    null!, work, new CatalogBulkEditor(work, operation, new Permissions(true), RealClock), operation, RealClock,
+                    Microsoft.Extensions.Logging.Abstractions.NullLogger<HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs.BulkEditJobHandler>.Instance)
+                .HandleAsync(new BulkEditJobPayload(run.Id), null!, CancellationToken.None);
+        }
+
+        await using var check = NewContext();
+        return await check.CatalogBulkEditRuns.AsNoTracking().SingleAsync(r => r.Id == run.Id);
+    }
+
+    internal BulkEditHandlers BulkEditHandlers(CatalogDbContext db, params string[] allowed) => new(
+        db, new CatalogBulkEditor(db, new CatalogOperationContext(), new Only(allowed), RealClock), Reader(db, allowed.Contains("Catalog.Inventory.ViewCosts")),
+        null!, new Admin(), new Only(allowed), RealClock);
+
+    private sealed class Only(string[] allowed) : ICurrentUserPermissions
+    {
+        public bool Has(string permission) => allowed.Contains(permission);
     }
 
     /// <summary>What the last imports told Suppliers and Commerce about moved variants.</summary>

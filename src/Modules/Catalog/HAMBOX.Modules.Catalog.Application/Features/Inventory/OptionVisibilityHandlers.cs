@@ -39,10 +39,18 @@ internal sealed class SetOptionVisibilityCommandHandler(ICatalogDbContext db)
             .Where(v => variantIds.Contains(v.Id) && !v.IsDeleted && v.Status != ProductVariantStatus.Archived)
             .ToListAsync(cancellationToken);
 
+        var productIds = variants.Select(v => v.ProductId).Distinct().ToList();
+        var products = await db.Products.Where(p => productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, cancellationToken);
         foreach (var variant in variants)
         {
             if (request.Visible)
             {
+                // One without a price would sell for nothing, so it stays as it is.
+                if (products.TryGetValue(variant.ProductId, out var product) && !Products.CatalogLifecycle.HasPrice(variant, product))
+                {
+                    continue;
+                }
+
                 variant.Activate();
             }
             else

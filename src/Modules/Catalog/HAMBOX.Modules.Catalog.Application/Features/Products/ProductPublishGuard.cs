@@ -25,6 +25,13 @@ public static class ProductPublishGuard
             .Select(v => v.PriceOverride)
             .ToListAsync(cancellationToken);
 
+        return Check(product, variantPrices);
+    }
+
+    /// <summary>The same rule for a caller that already has the prices of the product's non-archived variants.</summary>
+    public static Result Check(Product product, IEnumerable<decimal?> prices)
+    {
+        var variantPrices = prices.ToList();
         if (variantPrices.Count == 0)
         {
             return Result.Failure(CatalogErrors.ProductNotPublishableNoVariant);

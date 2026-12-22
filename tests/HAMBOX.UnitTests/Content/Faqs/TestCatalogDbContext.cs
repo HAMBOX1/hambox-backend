@@ -36,6 +36,7 @@ public sealed class TestCatalogDbContext(DbContextOptions<TestCatalogDbContext> 
     public DbSet<OptionGroupTemplateOption> OptionGroupTemplateOptions => Set<OptionGroupTemplateOption>();
     public DbSet<HAMBOX.Modules.Catalog.Domain.History.CatalogOperation> CatalogOperations => Set<HAMBOX.Modules.Catalog.Domain.History.CatalogOperation>();
     public DbSet<HAMBOX.Modules.Catalog.Domain.History.CatalogRestoreRun> CatalogRestoreRuns => Set<HAMBOX.Modules.Catalog.Domain.History.CatalogRestoreRun>();
+    public DbSet<HAMBOX.Modules.Catalog.Domain.BulkEdit.CatalogBulkEditRun> CatalogBulkEditRuns => Set<HAMBOX.Modules.Catalog.Domain.BulkEdit.CatalogBulkEditRun>();
     public DbSet<OptionDescriptionTemplate> OptionDescriptionTemplates => Set<OptionDescriptionTemplate>();
     public DbSet<ProductVariant> ProductVariants => Set<ProductVariant>();
     public DbSet<ProductVariantOption> ProductVariantOptions => Set<ProductVariantOption>();

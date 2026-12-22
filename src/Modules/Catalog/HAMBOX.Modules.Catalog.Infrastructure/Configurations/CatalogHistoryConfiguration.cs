@@ -1,3 +1,4 @@
+using HAMBOX.Modules.Catalog.Domain.BulkEdit;
 using HAMBOX.Modules.Catalog.Domain.History;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -51,5 +52,20 @@ internal sealed class CatalogRestoreRunConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.Error).HasMaxLength(2000);
         builder.Property(x => x.RequestedBy).HasMaxLength(100);
         builder.HasIndex(x => x.OperationId);
+    }
+}
+
+internal sealed class CatalogBulkEditRunConfiguration : IEntityTypeConfiguration<CatalogBulkEditRun>
+{
+    public void Configure(EntityTypeBuilder<CatalogBulkEditRun> builder)
+    {
+        builder.ToTable("CatalogBulkEditRuns");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+        builder.Property(x => x.Error).HasMaxLength(2000);
+        builder.Property(x => x.RequestedBy).HasMaxLength(100);
+        builder.Property(x => x.RequestedByName).HasMaxLength(200);
+        builder.HasIndex(x => x.RequestedOnUtc);
     }
 }

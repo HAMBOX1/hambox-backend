@@ -223,6 +223,13 @@ internal sealed class BulkUpdateProductVariantsCommandHandler
             return Result.Success(0);
         }
 
+        if (request.Status == ProductVariantStatus.Active && request.PriceOverride is not > 0
+            && await _db.Products.FirstOrDefaultAsync(p => p.Id == request.ProductId, cancellationToken) is { } product
+            && variants.Exists(v => v.Status != ProductVariantStatus.Active && !Products.CatalogLifecycle.HasPrice(v, product)))
+        {
+            return Result.Failure<int>(CatalogErrors.VariantNeedsPrice);
+        }
+
         foreach (var variant in variants)
         {
             var status = request.Status ?? variant.Status;

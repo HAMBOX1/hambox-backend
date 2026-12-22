@@ -8,5 +8,6 @@ public static class CatalogJobTypes
 {
     public const string ExportPackage = "Catalog.ExportPackage";
     public const string ImportPackage = "Catalog.ImportPackage";
+    public const string BulkEdit = "Catalog.BulkEdit";
     public const string RestoreHistory = "Catalog.RestoreHistory";
 }

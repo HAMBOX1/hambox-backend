@@ -86,6 +86,7 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options,
     public DbSet<HAMBOX.Modules.Catalog.Domain.History.CatalogOperation> CatalogOperations => Set<HAMBOX.Modules.Catalog.Domain.History.CatalogOperation>();
     public DbSet<HAMBOX.Modules.Catalog.Domain.History.CatalogChange> CatalogChanges => Set<HAMBOX.Modules.Catalog.Domain.History.CatalogChange>();
     public DbSet<HAMBOX.Modules.Catalog.Domain.History.CatalogRestoreRun> CatalogRestoreRuns => Set<HAMBOX.Modules.Catalog.Domain.History.CatalogRestoreRun>();
+    public DbSet<HAMBOX.Modules.Catalog.Domain.BulkEdit.CatalogBulkEditRun> CatalogBulkEditRuns => Set<HAMBOX.Modules.Catalog.Domain.BulkEdit.CatalogBulkEditRun>();
     public DbSet<CatalogPackageJob> CatalogPackageJobs => Set<CatalogPackageJob>();
 
     /// <inheritdoc />

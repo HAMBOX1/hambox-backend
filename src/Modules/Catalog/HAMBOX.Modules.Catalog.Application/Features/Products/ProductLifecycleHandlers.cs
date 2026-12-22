@@ -86,10 +86,7 @@ internal sealed class PublishProductCommandHandler : IRequestHandler<PublishProd
         var draftVariants = await _db.ProductVariants
             .Where(v => v.ProductId == product.Id && !v.IsDeleted && v.Status == ProductVariantStatus.Draft)
             .ToListAsync(cancellationToken);
-        foreach (var variant in draftVariants)
-        {
-            variant.Activate();
-        }
+        CatalogLifecycle.ActivateDrafts(product, draftVariants);
 
         await _db.SaveChangesAsync(cancellationToken);
         return Result.Success();

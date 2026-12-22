@@ -397,6 +397,16 @@ public static class CatalogErrors
 
     public static readonly Error HistoryRestoreRunning = new("History.RestoreRunning", "Another restore is running. Wait for it to finish.");
 
+    public static readonly Error BulkEditPreviewRequired = new("BulkEdit.PreviewRequired", "Check what the edit will do before running it.");
+
+    public static readonly Error BulkEditRunning = new("BulkEdit.Running", "Another bulk edit is running. Wait for it to finish.");
+
+    public static readonly Error BulkEditNotFound = new("BulkEdit.NotFound", "This bulk edit was not found, or has not finished.");
+
+    public static readonly Error BulkEditNotPermitted = new("BulkEdit.NotPermitted", "You don't have permission to change one of these fields.");
+
+    public static readonly Error VariantNeedsPrice = new("Inventory.VariantNeedsPrice", "This variant has no price, so it can't be put on sale.");
+
     public static readonly Error PackageJobNotFound = new(
         "ImportExport.PackageJobNotFound",
         "The import/export job was not found.");

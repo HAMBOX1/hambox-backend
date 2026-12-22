@@ -263,6 +263,12 @@ internal sealed class ActivateProductVariantsCommandHandler : IRequestHandler<Ac
             return Result.Success(0);
         }
 
+        // One without a price would sell for nothing, so it stays off.
+        if (await _db.Products.FirstOrDefaultAsync(p => p.Id == request.ProductId, cancellationToken) is { } product)
+        {
+            variants.RemoveAll(v => !Products.CatalogLifecycle.HasPrice(v, product));
+        }
+
         foreach (var variant in variants)
         {
             variant.Activate();
