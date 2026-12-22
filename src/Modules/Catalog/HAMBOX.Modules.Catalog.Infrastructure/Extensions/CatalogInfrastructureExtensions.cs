@@ -78,6 +78,7 @@ public static class CatalogInfrastructureExtensions
         services.AddScoped<IBackgroundJobHandler, BulkEditJobHandler>();
         services.AddScoped<HAMBOX.Modules.Catalog.Application.Features.BulkEdit.ICatalogBulkEditor, HAMBOX.Modules.Catalog.Infrastructure.BulkEdit.CatalogBulkEditor>();
         services.AddScoped<ICatalogHistoryReader, CatalogHistoryReader>();
+        services.AddScoped<HAMBOX.Modules.Catalog.Application.Features.Structure.ICatalogStructureEditor, HAMBOX.Modules.Catalog.Infrastructure.Structure.CatalogStructureEditor>();
 
         // 2. Register FluentValidation Validators
         services.AddValidatorsFromAssembly(typeof(CreateCategoryCommandValidator).Assembly);
