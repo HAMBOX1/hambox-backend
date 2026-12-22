@@ -73,6 +73,9 @@ public static class CatalogInfrastructureExtensions
         services.AddScoped<IVariantSupplierLinkMover, VariantSupplierLinkMover>();
         services.AddScoped<IBackgroundJobHandler, ExportCatalogJobHandler>();
         services.AddScoped<IBackgroundJobHandler, ExecuteCatalogImportJobHandler>();
+        services.AddScoped<IBackgroundJobHandler, RestoreCatalogJobHandler>();
+        services.AddScoped<ICatalogRestorer, CatalogRestorer>();
+        services.AddScoped<ICatalogHistoryReader, CatalogHistoryReader>();
 
         // 2. Register FluentValidation Validators
         services.AddValidatorsFromAssembly(typeof(CreateCategoryCommandValidator).Assembly);

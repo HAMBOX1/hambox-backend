@@ -35,6 +35,7 @@ public static class CatalogEndpointExtensions
         app.MapStorefrontEndpoints(apiVersionSet);
         app.MapInventoryEndpoints(apiVersionSet);
         app.MapCatalogImportExportEndpoints(apiVersionSet);
+        app.MapCatalogHistoryEndpoints(apiVersionSet);
 
         return app;
     }

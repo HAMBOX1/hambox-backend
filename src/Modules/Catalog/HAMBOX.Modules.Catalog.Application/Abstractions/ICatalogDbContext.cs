@@ -61,6 +61,8 @@ public interface ICatalogDbContext
     DbSet<ProductOption> ProductOptions { get; }
     DbSet<OptionGroupTemplate> OptionGroupTemplates { get; }
     DbSet<OptionGroupTemplateOption> OptionGroupTemplateOptions { get; }
+    DbSet<HAMBOX.Modules.Catalog.Domain.History.CatalogOperation> CatalogOperations { get; }
+    DbSet<HAMBOX.Modules.Catalog.Domain.History.CatalogRestoreRun> CatalogRestoreRuns { get; }
     DbSet<OptionDescriptionTemplate> OptionDescriptionTemplates { get; }
     DbSet<ProductVariant> ProductVariants { get; }
     DbSet<ProductVariantOption> ProductVariantOptions { get; }

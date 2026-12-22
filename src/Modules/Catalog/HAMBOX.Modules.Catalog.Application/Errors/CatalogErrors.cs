@@ -389,6 +389,14 @@ public static class CatalogErrors
         "Collections.IsSystem",
         "System-defined collections cannot be deleted.");
 
+    public static readonly Error HistoryOperationNotFound = new("History.NotFound", "This change was not found in the history.");
+
+    public static readonly Error HistoryRecordInvalid = new("History.RecordInvalid", "One of the chosen records is not valid.");
+
+    public static readonly Error HistoryPreviewRequired = new("History.PreviewRequired", "Check what the restore will do before running it.");
+
+    public static readonly Error HistoryRestoreRunning = new("History.RestoreRunning", "Another restore is running. Wait for it to finish.");
+
     public static readonly Error PackageJobNotFound = new(
         "ImportExport.PackageJobNotFound",
         "The import/export job was not found.");

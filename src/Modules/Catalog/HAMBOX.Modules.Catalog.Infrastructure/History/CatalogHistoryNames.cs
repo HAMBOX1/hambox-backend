@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using HAMBOX.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Collections;
 using HAMBOX.Modules.Catalog.Domain.Filters;
@@ -12,12 +13,18 @@ namespace HAMBOX.Modules.Catalog.Infrastructure.History;
 /// <summary>Shows a recorded value to a person: an id becomes the name of what it points at.</summary>
 internal sealed class CatalogHistoryNames
 {
+    /// <summary>Shown instead of a cost to someone who may not see costs.</summary>
+    private const string Hidden = "•••";
+
+    private static readonly HashSet<string> Costs = ["CostPrice", "BuyingPrice", "MarginPercentOverride"];
+
     private readonly Dictionary<Guid, string> _names = [];
+    private bool _showCosts;
 
     public static async Task<CatalogHistoryNames> LoadAsync(
-        CatalogDbContext db, IEnumerable<(Type Type, string Property, JsonNode? Value)> values, CancellationToken cancellationToken)
+        CatalogDbContext db, ICurrentUserPermissions permissions, IEnumerable<(Type Type, string Property, JsonNode? Value)> values, CancellationToken cancellationToken)
     {
-        var result = new CatalogHistoryNames();
+        var result = new CatalogHistoryNames { _showCosts = permissions.Has("Catalog.Inventory.ViewCosts") };
         var wanted = values
             .Where(v => v.Value is not null)
             .Select(v => (Principal: PrincipalOf(v.Type, v.Property), v.Value))
@@ -53,6 +60,11 @@ internal sealed class CatalogHistoryNames
 
     public string? Show(Type type, string property, JsonNode? value)
     {
+        if (value is not null && !_showCosts && Costs.Contains(property))
+        {
+            return Hidden;
+        }
+
         var text = value?.ToString();
         return text is not null && PrincipalOf(type, property) is not null && Guid.TryParse(text, out var id) && _names.TryGetValue(id, out var name) ? name : text;
     }

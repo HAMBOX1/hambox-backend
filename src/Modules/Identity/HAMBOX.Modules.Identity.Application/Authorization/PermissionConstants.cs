@@ -40,6 +40,13 @@ public static class PermissionConstants
             public const string Delete = "Catalog.Collections.Delete";
         }
 
+        /// <summary>Who changed what in the catalog. Restoring rewrites records, so it is a permission of its own.</summary>
+        public static class History
+        {
+            public const string View = "Catalog.History.View";
+            public const string Restore = "Catalog.History.Restore";
+        }
+
         public static class Inventory
         {
             public const string View = "Catalog.Inventory.View";

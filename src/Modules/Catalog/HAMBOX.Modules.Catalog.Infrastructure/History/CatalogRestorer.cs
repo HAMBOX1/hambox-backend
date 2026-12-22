@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using HAMBOX.Application.Abstractions;
 using HAMBOX.Application.Variants;
 using HAMBOX.Domain.Entities;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
@@ -36,6 +37,7 @@ internal sealed class CatalogRestorer(
     ICommerceVariantUsageProvider commerceUsage,
     ICommerceVariantRelocator commerceRelocator,
     CatalogOperationContext operation,
+    ICurrentUserPermissions permissions,
     ILogger<CatalogRestorer> logger) : ICatalogRestorer
 {
     private DbContext Suppliers => (DbContext)suppliers;
@@ -814,7 +816,7 @@ internal sealed class CatalogRestorer(
             : i.Target.Where(p => !CatalogHistoryModel.Stamps.Contains(p.Key))
                 .Select(p => (p.Key, Now: i.Current is null ? null : Read(i, p.Key), Then: p.Value)).ToList()).ToList();
         var names = await CatalogHistoryNames.LoadAsync(
-            db, shown.Zip(fields).SelectMany(x => x.Second.SelectMany(f => new[] { (x.First.Type, f.Key, f.Now), (x.First.Type, f.Key, f.Then) })), cancellationToken);
+            db, permissions, shown.Zip(fields).SelectMany(x => x.Second.SelectMany(f => new[] { (x.First.Type, f.Key, f.Now), (x.First.Type, f.Key, f.Then) })), cancellationToken);
         return new CatalogRestorePlan(
             Fingerprint(items), Count(CatalogRestoreAction.Update), Count(CatalogRestoreAction.Remove), Count(CatalogRestoreAction.BringBack),
             Count(CatalogRestoreAction.Nothing), Count(CatalogRestoreAction.Blocked),

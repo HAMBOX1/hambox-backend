@@ -167,6 +167,27 @@ public sealed class CatalogHistoryTests(CatalogImportHarness harness, ITestOutpu
         Assert.Equal(before, await CountAsync());
     }
 
+    [Fact]
+    public async Task TheList_ShowsNamesForIds_AndHidesCostsFromThoseWhoMayNotSeeThem()
+    {
+        var a = await SeedAsync();
+        var b = await SeedAsync();
+        var edit = await EditAsync(a, (p, v) => { p.ChangeCategory(b.CategoryId); v.SetCostPrice(4m); });
+        await harness.RestoreAsync(new(edit.Id));
+
+        await using var db = harness.NewContext();
+        var list = await CatalogImportHarness.Reader(db, true).ListAsync(new(null, $"Game {a.Tag}", null, null, null, null, 1, 10), null, CancellationToken.None);
+        var listed = list.Items.Single(o => o.Id == edit.Id);
+        Assert.Equal((2, 1, true), (listed.UpdatedCount, listed.RecordCount, listed.WasRestored));
+        Assert.Equal(edit.Id, list.Items.First().RestoredOperationId);
+
+        var open = (await CatalogImportHarness.Reader(db, true).ChangesAsync(edit.Id, null, 1, 50, CancellationToken.None)).Items.SelectMany(c => c.Fields).ToList();
+        Assert.Contains(new CatalogChangeFieldDto("CategoryId", $"Cat {a.Tag}", $"Cat {b.Tag}"), open);
+        Assert.Contains(new CatalogChangeFieldDto("CostPrice", null, "4.00"), open);
+        var closed = (await CatalogImportHarness.Reader(db, false).ChangesAsync(edit.Id, null, 1, 50, CancellationToken.None)).Items.SelectMany(c => c.Fields);
+        Assert.Contains(new CatalogChangeFieldDto("CostPrice", null, "•••"), closed);
+    }
+
     // ---------- restoring ----------
 
     [Fact]
@@ -234,6 +255,23 @@ public sealed class CatalogHistoryTests(CatalogImportHarness harness, ITestOutpu
         await EditAsync(seed, (p, _) => p.SetSortOrder(4));
         var error = await Assert.ThrowsAsync<CatalogRestoreBlockedException>(() => harness.RestoreAsync(new(edit.Id, SkipBlocked: true), plan.Fingerprint));
         Assert.Contains("changed after", error.Message);
+    }
+
+    [Fact]
+    public async Task TheBackgroundRun_ReportsWhatItDid_OrWhyItDidNothing()
+    {
+        var seed = await SeedAsync();
+        var edit = await EditAsync(seed, (_, v) => v.SetPriceOverride(20m));
+        var refused = await harness.RunRestoreJobAsync(new(edit.Id), "SOMETHING-ELSE");
+        Assert.Equal((CatalogRestoreStatus.Failed, (Guid?)null), (refused.Status, refused.ResultOperationId));
+        Assert.Contains("changed after", refused.Error);
+
+        var request = new CatalogRestoreRequest(edit.Id, CatalogRestoreScope.Operation, [$"Product:{seed.ProductId}"]);
+        var done = await harness.RunRestoreJobAsync(request, (await harness.PreviewRestoreAsync(request)).Fingerprint);
+        Assert.Equal((CatalogRestoreStatus.Completed, 1), (done.Status, done.RestoredCount));
+        await using var db = harness.NewContext();
+        var recorded = await db.CatalogOperations.SingleAsync(o => o.Id == done.ResultOperationId);
+        Assert.Equal((CatalogOperationSource.Restore, edit.Id, "admin-1"), (recorded.Source, recorded.RestoredOperationId, recorded.UserId));
     }
 
     [Theory]

@@ -8,6 +8,7 @@ using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport.ValidateCatalogImport;
 using HAMBOX.Modules.Catalog.Application.Features.History;
 using HAMBOX.Modules.Catalog.Application.Features.Products.MergeProducts;
+using HAMBOX.Modules.Catalog.Domain.History;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Packaging;
 using HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs;
@@ -95,6 +96,13 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         public Guid? SessionId => null;
     }
 
+    private sealed class Permissions(bool all) : ICurrentUserPermissions
+    {
+        public bool Has(string permission) => all;
+    }
+
+    internal static CatalogHistoryReader Reader(CatalogDbContext db, bool seesCosts) => new(db, null!, new Permissions(seesCosts));
+
     /// <summary>Products and variants the test says customers ordered.</summary>
     public HashSet<Guid> Ordered { get; } = [];
 
@@ -110,7 +118,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
     }
 
     private CatalogRestorer Restorer(CatalogDbContext db, SuppliersDbContext suppliers, CatalogOperationContext operation) => new(
-        db, suppliers, new CatalogSuppliersTransactionService(db, suppliers), new Orders(Ordered), Relocator, operation,
+        db, suppliers, new CatalogSuppliersTransactionService(db, suppliers), new Orders(Ordered), Relocator, operation, new Permissions(true),
         Microsoft.Extensions.Logging.Abstractions.NullLogger<CatalogRestorer>.Instance);
 
     public async Task MergeAsync(Guid targetId, Guid sourceId)
@@ -138,6 +146,27 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         await using var suppliers = NewSuppliers();
         await using var db = NewContext(operation);
         return await Restorer(db, suppliers, operation).RestoreAsync(request, fingerprint, CancellationToken.None);
+    }
+
+    /// <summary>The confirmed restore as the background worker runs it.</summary>
+    public async Task<CatalogRestoreRun> RunRestoreJobAsync(CatalogRestoreRequest request, string fingerprint)
+    {
+        var run = CatalogRestoreRun.Create(request.OperationId, new StoredCatalogRestore(request, fingerprint).Write(), "admin-1", DateTimeOffset.UtcNow);
+        await using (var db = NewContext())
+        {
+            db.CatalogRestoreRuns.Add(run);
+            await db.SaveChangesAsync();
+        }
+
+        var operation = new CatalogOperationContext();
+        await using var suppliers = NewSuppliers();
+        await using var work = NewContext(operation);
+        await new HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs.RestoreCatalogJobHandler(
+                null!, work, Restorer(work, suppliers, operation), operation, new HAMBOX.Infrastructure.Services.DateTimeProvider(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs.RestoreCatalogJobHandler>.Instance)
+            .HandleAsync(new RestoreCatalogJobPayload(run.Id), null!, CancellationToken.None);
+        await using var check = NewContext();
+        return await check.CatalogRestoreRuns.AsNoTracking().SingleAsync(r => r.Id == run.Id);
     }
 
     /// <summary>What the last imports told Suppliers and Commerce about moved variants.</summary>
