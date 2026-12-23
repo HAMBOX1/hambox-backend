@@ -34,6 +34,10 @@ public sealed class CatalogImportHarness : IAsyncLifetime
     private readonly string _databaseName = $"HamboxImport_{Guid.NewGuid():N}";
     private readonly MemoryFileStorage _files = new();
 
+    internal IFileStorage Files => _files;
+
+    internal int StoredResults => _files.Keys.Count(k => k.StartsWith(CatalogImportResults.Folder, StringComparison.Ordinal));
+
     public async Task InitializeAsync()
     {
         await using var db = NewContext();
@@ -264,7 +268,9 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         bool checkFingerprint = true,
         Func<Task>? betweenPreviewAndRun = null,
         int runs = 1,
-        bool seesCosts = true)
+        bool seesCosts = true,
+        string? language = null,
+        string? runLanguage = null)
     {
         var parser = new CatalogImportParser(null!);
         Guid jobId;
@@ -278,6 +284,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         }
 
         CatalogImportValidationReport report;
+        using (Speaking(language))
         await using (var db = NewContext())
         {
             var result = await new ValidateCatalogImportQueryHandler(db, _files, parser, new Permissions(seesCosts), new Rates())
@@ -302,7 +309,7 @@ public sealed class CatalogImportHarness : IAsyncLifetime
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<ExecuteCatalogImportJobHandler>.Instance);
             var payload = new ExecuteCatalogImportJobPayload(
                 jobId, strategy, new CatalogPackageOptions(), null, Corrections: corrections, RowOverrides: rowOverrides, AllowPartial: allowPartial, Mode: mode,
-                ExpectedFingerprint: checkFingerprint ? report.Fingerprint : null, AllowCosts: seesCosts);
+                ExpectedFingerprint: checkFingerprint ? report.Fingerprint : null, AllowCosts: seesCosts, Language: runLanguage ?? language);
             try
             {
                 await handler.HandleAsync(payload, new JobContext(jobId), CancellationToken.None);
@@ -316,10 +323,42 @@ public sealed class CatalogImportHarness : IAsyncLifetime
         await using (var db = NewContext())
         {
             var job = await db.CatalogPackageJobs.AsNoTracking().SingleAsync(j => j.Id == jobId);
-            return new ImportOutcome(
-                report, job.Status, job.ErrorMessage,
-                job.SummaryJson is { Length: > 0 } json ? JsonSerializer.Deserialize<CatalogPackageSummary>(json) : null);
+            var summary = job.SummaryJson is { Length: > 0 } json ? JsonSerializer.Deserialize<CatalogPackageSummary>(json) : null;
+            IReadOnlyList<CatalogImportRowOutcome> rows = [];
+            if (job.Status == CatalogPackageJobStatus.Completed)
+            {
+                // Whatever the import: every row of the file says what became of it, and as many of them failed as the summary says.
+                rows = await CatalogImportResults.ReadAsync(_files, job.ResultStorageKey!, CancellationToken.None);
+                Assert.Empty(rows.Where(r => r.Outcome == CatalogImportOutcome.NotIncluded));
+                Assert.Equal(summary!.FailedCount, rows.Count(r => r.Outcome == CatalogImportOutcome.Failed));
+                Assert.All(rows.Where(r => r.Outcome == CatalogImportOutcome.Failed), r => Assert.NotEmpty(r.Messages));
+                Assert.All(rows.Where(r => r.Outcome is not (CatalogImportOutcome.Failed or CatalogImportOutcome.Skipped)), r => Assert.False(string.IsNullOrEmpty(r.Reference)));
+            }
+            else
+            {
+                Assert.Null(job.ResultStorageKey);
+            }
+
+            return new ImportOutcome(report, job.Status, job.ErrorMessage, summary) { JobId = jobId, Rows = rows };
         }
+    }
+
+    /// <summary>What ApplyUserCultureMiddleware does to a request; the import job runs without it, as in production.</summary>
+    internal static IDisposable Speaking(string? language)
+    {
+        var before = (System.Globalization.CultureInfo.CurrentCulture, System.Globalization.CultureInfo.CurrentUICulture);
+        if (language is not null)
+        {
+            var culture = new System.Globalization.CultureInfo(language);
+            (System.Globalization.CultureInfo.CurrentCulture, System.Globalization.CultureInfo.CurrentUICulture) = (culture, culture);
+        }
+
+        return new Restore(() => (System.Globalization.CultureInfo.CurrentCulture, System.Globalization.CultureInfo.CurrentUICulture) = before);
+    }
+
+    private sealed class Restore(Action act) : IDisposable
+    {
+        public void Dispose() => act();
     }
 
     public Task<byte[]> ExportAsync(params Guid[] productIds) => ExportSheetAsync(CatalogImportEntityType.FullPackage, productIds);
@@ -347,6 +386,10 @@ public sealed class CatalogImportHarness : IAsyncLifetime
     public sealed record ImportOutcome(
         CatalogImportValidationReport Report, CatalogPackageJobStatus Status, string? Error, CatalogPackageSummary? Summary)
     {
+        public Guid JobId { get; init; }
+
+        public IReadOnlyList<CatalogImportRowOutcome> Rows { get; init; } = [];
+
         public string Describe() =>
             $"{Status}: {Error} | {string.Join(" / ", Summary?.Errors ?? [])} | "
             + string.Join(" / ", Report.Rows.Where(r => r.Errors.Count > 0).Select(r => $"{r.EntityType} {r.RowNumber} {r.Label}: {string.Join(' ', r.Errors)}"));
@@ -390,7 +433,13 @@ public sealed class CatalogImportHarness : IAsyncLifetime
             return new StoredFileResult(key, key, fileName, contentType, copy.Length);
         }
 
-        public Task DeleteAsync(string storageKey, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task DeleteAsync(string storageKey, CancellationToken cancellationToken = default)
+        {
+            _content.Remove(storageKey);
+            return Task.CompletedTask;
+        }
+
+        public IEnumerable<string> Keys => _content.Keys;
         public Task<Stream> OpenReadAsync(string storageKey, CancellationToken cancellationToken = default) =>
             Task.FromResult<Stream>(new MemoryStream(_content.GetValueOrDefault(storageKey, [])));
         public bool IsAllowedContentType(string contentType) => true;

@@ -1,6 +1,7 @@
 using System.Globalization;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 using HAMBOX.Modules.Catalog.Domain.Enums;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.Packaging;
 
@@ -52,8 +53,8 @@ internal static partial class ClientSheets
             && unused.Exists(c => c.Contains("price", StringComparison.OrdinalIgnoreCase) || c.Contains("cost", StringComparison.OrdinalIgnoreCase));
         return
         [
-            $"These columns are not used by this sheet, so their values are ignored: {string.Join(", ", unused)}."
-            + (prices ? " Prices are imported from the Pricing sheet." : string.Empty),
+            Say($"These columns are not used by this sheet, so their values are ignored: {string.Join(", ", unused)}.", $"هذه الأعمدة غير مستخدمة في هذا الشيت، لذلك يتم تجاهل قيمها: {string.Join(", ", unused)}.")
+            + (prices ? Say(" Prices are imported from the Pricing sheet.", " الأسعار تُستورد من شيت Pricing.") : string.Empty),
         ];
     }
 
@@ -294,7 +295,7 @@ internal static partial class ClientSheets
         || value.Equals("replace", StringComparison.OrdinalIgnoreCase);
 
     private static int? OptionalInt(string value) =>
-        int.TryParse(value, out var parsed) ? parsed : null;
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
 
     /// <summary>
     /// The option a variant row picks in each of its parent's groups. The optional <c>VariantOptions</c> column
@@ -334,21 +335,21 @@ internal static partial class ClientSheets
         var operation = FilterListOperation.Set;
         if (operationText.Length > 0 && (int.TryParse(operationText, out _) || !Enum.TryParse(operationText, ignoreCase: true, out operation)))
         {
-            errors.Add($"Operation '{operationText}' is not known. Leave it blank, or use Remove, Exclude, Replace or Inherit.");
+            errors.Add(Say($"Operation '{operationText}' is not known. Leave it blank, or use Remove, Exclude, Replace or Inherit.", $"العملية «{operationText}» غير معروفة. اتركها فارغة، أو استخدم Remove أو Exclude أو Replace أو Inherit."));
         }
 
         var visible = Get(r, "Visible");
         var isVisible = CatalogImportText.YesNo(visible);
         if (visible.Length > 0 && isVisible is null)
         {
-            errors.Add($"Visible must be yes or no, not '{visible}'.");
+            errors.Add(Say($"Visible must be yes or no, not '{visible}'.", $"يجب أن يكون Visible إما yes أو no، وليس «{visible}»."));
         }
 
         var searchBox = Get(r, "SearchBox");
         var isSearchable = CatalogImportText.YesNo(searchBox);
         if (searchBox.Length > 0 && isSearchable is null)
         {
-            errors.Add($"SearchBox must be yes or no, not '{searchBox}'.");
+            errors.Add(Say($"SearchBox must be yes or no, not '{searchBox}'.", $"يجب أن يكون SearchBox إما yes أو no، وليس «{searchBox}»."));
         }
 
         var sortOrder = OptionalInt(Get(r, "SortOrder"));
@@ -358,7 +359,7 @@ internal static partial class ClientSheets
         }
         else if (sortOrder < 1)
         {
-            errors.Add("SortOrder starts at 1.");
+            errors.Add(Say("SortOrder starts at 1.", "عمود SortOrder يبدأ من 1."));
         }
 
         // Option values may hold commas and semicolons, so only | separates them.
@@ -402,7 +403,7 @@ internal static partial class ClientSheets
                         return value;
                     }
 
-                    error.Add($"'{text}' is not a number.");
+                    error.Add(Say($"'{text}' is not a number.", $"«{text}» ليس رقمًا."));
                     return null;
                 }
 
@@ -419,7 +420,7 @@ internal static partial class ClientSheets
                         return value;
                     }
 
-                    error.Add($"{key} '{text}' is not a date.");
+                    error.Add(Say($"{key} '{text}' is not a date.", $"قيمة {key} «{text}» ليست تاريخًا."));
                     return null;
                 }
 
@@ -427,7 +428,7 @@ internal static partial class ClientSheets
                 var hasAmount = AmountColumns.Any(c => Get(r, c).Length > 0);
                 if (Get(r, "SKU").Length == 0)
                 {
-                    error.Add("This row has prices but no SKU, so there is no variant to give them to.");
+                    error.Add(Say("This row has prices but no SKU, so there is no variant to give them to.", "هذا الصف به أسعار بلا كود SKU، لذلك لا يُعرف أي خيار تخصه."));
                 }
 
                 return new ParsedPriceRow(

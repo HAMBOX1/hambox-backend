@@ -1,6 +1,7 @@
 using System.Text;
 using ClosedXML.Excel;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.Packaging;
 
@@ -23,7 +24,7 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
             return ReadCsv(stream);
         }
 
-        throw new InvalidDataException("Upload an .xlsx or .csv file.");
+        throw new InvalidDataException(Say("Upload an .xlsx or .csv file.", "ارفع ملف .xlsx أو .csv."));
     }
 
     public byte[] Write(FilterSheet sheet, string format) =>
@@ -59,7 +60,7 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
         }
         catch (Exception ex) when (ex is not InvalidDataException)
         {
-            throw new InvalidDataException("The Excel file could not be read.", ex);
+            throw new InvalidDataException(Say("The Excel file could not be read.", "تعذّرت قراءة ملف Excel."), ex);
         }
     }
 
@@ -87,7 +88,7 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
     {
         if (rows - 1 > MaxRows || columns > MaxColumns)
         {
-            throw new InvalidDataException($"The sheet is too big: at most {MaxRows:N0} rows and {MaxColumns} columns. Split it into smaller files.");
+            throw new InvalidDataException(Say($"The sheet is too big: at most {MaxRows:N0} rows and {MaxColumns} columns. Split it into smaller files.", $"الشيت أكبر من المسموح: {MaxRows:N0} صف و{MaxColumns} عمود على الأكثر. قسّمه إلى ملفات أصغر."));
         }
     }
 

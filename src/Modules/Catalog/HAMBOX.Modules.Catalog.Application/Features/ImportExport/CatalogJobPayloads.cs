@@ -16,6 +16,7 @@ public sealed record ExportCatalogJobPayload(
 
 /// <summary>Enqueued by <c>ExecuteCatalogImportCommandHandler</c>, consumed by the Infrastructure job handler.</summary>
 /// <param name="AllowCosts">Whether whoever started it may see costs: the job itself runs as nobody.</param>
+/// <param name="Language">The language of whoever started it, for what the result says; null (an older job) is English.</param>
 public sealed record ExecuteCatalogImportJobPayload(
     Guid PackageJobId,
     CatalogDuplicateStrategy Strategy,
@@ -27,4 +28,5 @@ public sealed record ExecuteCatalogImportJobPayload(
     bool AllowPartial = false,
     CatalogImportMode Mode = CatalogImportMode.Upsert,
     string? ExpectedFingerprint = null,
-    bool AllowCosts = false);
+    bool AllowCosts = false,
+    string? Language = null);

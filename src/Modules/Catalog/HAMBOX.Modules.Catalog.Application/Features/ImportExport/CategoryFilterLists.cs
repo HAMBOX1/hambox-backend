@@ -1,5 +1,6 @@
 using HAMBOX.Modules.Catalog.Application.Features.Categories.CategoryFilters;
 using HAMBOX.Modules.Catalog.Domain.Categories;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -117,7 +118,7 @@ internal sealed class CategoryFilterPlanner(
 
         foreach (var unknown in cell.Where(k => !_known.ContainsKey(k)))
         {
-            warnings.Add($"Category '{row.Slug}': no filter is called '{unknown}' ({column}), so it was left out.");
+            warnings.Add(Say($"Category '{row.Slug}': no filter is called '{unknown}' ({column}), so it was left out.", $"الفئة «{row.Slug}»: لا يوجد فلتر باسم «{unknown}» ({column})، لذلك تم تجاهله."));
         }
 
         return cell.Where(_known.ContainsKey).Select(k => _known[k]).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

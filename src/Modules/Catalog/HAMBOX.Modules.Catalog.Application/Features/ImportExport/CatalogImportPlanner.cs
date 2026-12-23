@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Domain.Enums;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -23,6 +25,9 @@ public static class CatalogImportPlanner
         ICatalogExchangeRates exchangeRates,
         CancellationToken cancellationToken)
     {
+        // The preview runs in the admin's culture and the job in the server's: a minus sign or a decimal point written differently would
+        // look like a catalog that changed in between. (Set in an async method, so it ends with it.)
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         package = CatalogImportCorrectionApplier.Apply(package, corrections);
         package = await CatalogImportLookupResolver.ResolveAsync(package, db, cancellationToken, corrections);
         var converts = (package.Prices ?? []).Any(p => !p.Currency.Equals("USD", StringComparison.OrdinalIgnoreCase));
@@ -41,7 +46,7 @@ public static class CatalogImportPlanner
             text.Append(row.EntityType).Append('|').Append(row.RowNumber).Append('|').Append(row.Label).Append('|').Append(row.Status);
             foreach (var change in row.Changes ?? [])
             {
-                text.Append('|').Append(change.Field).Append('=').Append(change.Before).Append('>').Append(change.After);
+                text.Append('|').Append(change.Field).Append('=').Append(change.Stamp ?? $"{change.Before}>{change.After}");
             }
 
             text.Append('\n');
@@ -74,7 +79,7 @@ public static class CatalogImportPlanner
                 {
                     CatalogDuplicateStrategy.Skip => row with { Status = CatalogImportRowStatus.Skip },
                     CatalogDuplicateStrategy.Rename when string.IsNullOrWhiteSpace(name(row.Row)) =>
-                        row with { Status = CatalogImportRowStatus.Invalid, Errors = ["NameEn is required."], Changes = [] },
+                        row with { Status = CatalogImportRowStatus.Invalid, Errors = [Say("NameEn is required.", "الاسم الإنجليزي (NameEN) مطلوب.")], Changes = [] },
                     CatalogDuplicateStrategy.Rename => row with { Status = CatalogImportRowStatus.New, Changes = [] },
                     _ => row,
                 };

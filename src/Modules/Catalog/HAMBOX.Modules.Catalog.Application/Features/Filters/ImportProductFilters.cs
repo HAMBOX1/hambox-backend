@@ -5,6 +5,7 @@ using HAMBOX.Modules.Catalog.Domain.Filters;
 using HAMBOX.SharedKernel.Results;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.Filters;
 
@@ -60,7 +61,7 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
         int typeColumn = headings.IndexOf("recordtype"), idColumn = headings.IndexOf("productid"), variantColumn = headings.IndexOf("variantid"), skuColumn = headings.IndexOf("sku");
         if (idColumn < 0 && skuColumn < 0 && variantColumn < 0)
         {
-            errors.Add(new FilterImportIssue(1, "The sheet needs a ProductId or a SKU column to find the products."));
+            errors.Add(new FilterImportIssue(1, Say("The sheet needs a ProductId or a SKU column to find the products.", "يحتاج الشيت عمود ProductId أو SKU لمعرفة المنتجات.")));
             return Result.Success(Stopped());
         }
 
@@ -70,7 +71,7 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
         {
             if (errors.Count == 0)
             {
-                errors.Add(new FilterImportIssue(1, "No column of the sheet matches one of your filters."));
+                errors.Add(new FilterImportIssue(1, Say("No column of the sheet matches one of your filters.", "لا يوجد في الشيت عمود يطابق أحد فلاترك.")));
             }
 
             return Result.Success(Stopped());
@@ -106,7 +107,7 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
 
             if (!seen.Add(twin))
             {
-                Refuse($"“{variant?.Sku ?? product.Name}” appears more than once in the sheet.");
+                Refuse(Say($"“{variant?.Sku ?? product.Name}” appears more than once in the sheet.", $"«{variant?.Sku ?? product.Name}» مكرر في الشيت."));
                 continue;
             }
 
@@ -122,20 +123,20 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
 
                 if (inherit && variant is null)
                 {
-                    Refuse($"{FilterSheetWords.Inherit} is only for a variant: a product has nothing to take “{filter.NameEn}” from.");
+                    Refuse(Say($"{FilterSheetWords.Inherit} is only for a variant: a product has nothing to take “{filter.NameEn}” from.", $"كلمة {FilterSheetWords.Inherit} للخيارات فقط: المنتج ليس له ما يأخذ منه «{filter.NameEn}»."));
                     continue;
                 }
 
                 if ((none || inherit) && request.Mode == FilterAssignMode.Remove)
                 {
-                    Refuse($"“{filter.NameEn}”: list the values to remove. {(none ? FilterSheetWords.None : FilterSheetWords.Inherit)} can't be used when removing.");
+                    Refuse(Say($"“{filter.NameEn}”: list the values to remove. {(none ? FilterSheetWords.None : FilterSheetWords.Inherit)} can't be used when removing.", $"«{filter.NameEn}»: اكتب القيم المطلوب إزالتها. لا يمكن استخدام {(none ? FilterSheetWords.None : FilterSheetWords.Inherit)} عند الإزالة."));
                     continue;
                 }
 
                 var keys = none || inherit ? [] : Keys(filter, cell, request.AllowNewValues, newValues, Refuse);
                 if (!filter.IsMultiSelect && keys.Count > 1)
                 {
-                    Refuse($"“{filter.NameEn}” allows one value, but the cell has {keys.Count}.");
+                    Refuse(Say($"“{filter.NameEn}” allows one value, but the cell has {keys.Count}.", $"الفلتر «{filter.NameEn}» يقبل قيمة واحدة، والخلية بها {keys.Count}."));
                     continue;
                 }
 
@@ -167,13 +168,13 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
             var asked = wish.Keys.Distinct().ToList();
             if (!filter.IsMultiSelect && asked.Count > 1)
             {
-                errors.Add(new FilterImportIssue(wish.FirstRow, $"“{filter.NameEn}” allows one value, but the rows of “{product.Name}” give {asked.Count}."));
+                errors.Add(new FilterImportIssue(wish.FirstRow, Say($"“{filter.NameEn}” allows one value, but the rows of “{product.Name}” give {asked.Count}.", $"الفلتر «{filter.NameEn}» يقبل قيمة واحدة، وصفوف «{product.Name}» بها {asked.Count}.")));
                 continue;
             }
 
             if (wish.Clears && asked.Count > 0)
             {
-                errors.Add(new FilterImportIssue(wish.FirstRow, $"“{filter.NameEn}”: one row of “{product.Name}” says {FilterSheetWords.None} and another gives values."));
+                errors.Add(new FilterImportIssue(wish.FirstRow, Say($"“{filter.NameEn}”: one row of “{product.Name}” says {FilterSheetWords.None} and another gives values.", $"«{filter.NameEn}»: أحد صفوف «{product.Name}» به {FilterSheetWords.None} وصف آخر به قيم.")));
                 continue;
             }
 
@@ -209,14 +210,14 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
             .Select(c => $"{c.ProductId}|{c.VariantId}|{c.FilterKey}|{c.OldFollows}|{c.OldValues}|{c.NewFollows}|{c.NewValues}").Order(StringComparer.Ordinal));
         if (request.Apply && request.Fingerprint is { Length: > 0 } previewed && previewed != fingerprint && errors.Count == 0)
         {
-            errors.Add(new FilterImportIssue(0, "Something this sheet touches was changed after the preview. Preview it again before applying."));
+            errors.Add(new FilterImportIssue(0, Say("Something this sheet touches was changed after the preview. Preview it again before applying.", "تغيّر شيء مما يعدّله هذا الشيت بعد المعاينة. افحصه مرة أخرى قبل التطبيق.")));
         }
 
         // A file already in place has nothing left to do. Once something moved since (or the import was undone in Change History) it may run again.
         if (request.Apply && planned.Count == 0 && errors.Count == 0 && await db.FilterImportLogs.AsNoTracking().AnyAsync(
             l => l.Kind == "Products" && l.FileHash == request.FileHash && l.Mode == request.Mode.ToString() && l.UndoneOnUtc == null, cancellationToken))
         {
-            errors.Add(new FilterImportIssue(0, "This exact file was already applied in this mode, and everything in it is in place."));
+            errors.Add(new FilterImportIssue(0, Say("This exact file was already applied in this mode, and everything in it is in place.", "تم تطبيق هذا الملف نفسه بهذه الطريقة من قبل، وكل ما فيه موجود.")));
         }
 
         var log = request.Apply && errors.Count == 0 && planned.Count > 0 ? await ApplyAsync(request, planned, newValues, cancellationToken) : null;
@@ -249,48 +250,48 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
             switch (type.ToLowerInvariant())
             {
                 case "" when variantText.Length > 0:
-                    return No("RecordType is blank although the row names a VariantId. Write Variant or Product.");
+                    return No(Say("RecordType is blank although the row names a VariantId. Write Variant or Product.", "عمود RecordType فارغ مع أن الصف به VariantId. اكتب Variant أو Product."));
                 case "":
                     var target = byId
                         ?? (variantBySku.TryGetValue(upper, out var one) ? products.GetValueOrDefault(one.ProductId) : null)
                         ?? (productBySku[upper].Take(2).ToList() is [var only] ? only : null);
                     return target is null
-                        ? No($"No product found for {(idText.Length == 0 ? "SKU " + sku : "ProductId " + idText)}.")
+                        ? No(Say($"No product found for {(idText.Length == 0 ? "SKU " + sku : "ProductId " + idText)}.", $"لا يوجد منتج له {(idText.Length == 0 ? "SKU " + sku : "ProductId " + idText)}."))
                         : (target, null, sku.Length == 0 ? idText : sku);
                 case "product" or "parent":
                     if (idText.Length > 0 && byId is null)
                     {
-                        return No($"No product found for ProductId {idText}.");
+                        return No(Say($"No product found for ProductId {idText}.", $"لا يوجد منتج له ProductId {idText}."));
                     }
 
                     if (variantText.Length > 0 || (byId is null && variantBySku.ContainsKey(upper)))
                     {
-                        return No("This row names a variant. Set RecordType to Variant to change that variant, or give the ProductId alone.");
+                        return No(Say("This row names a variant. Set RecordType to Variant to change that variant, or give the ProductId alone.", "هذا الصف يخص خيارًا. اكتب Variant في RecordType لتغيير الخيار، أو اكتب ProductId وحده."));
                     }
 
                     var parent = byId ?? (productBySku[upper].Take(2).ToList() is [var sole] ? sole : null);
-                    return parent is null ? No(sku.Length == 0 ? "The row needs a ProductId or a SKU." : $"No product found for SKU {sku}.")
-                        : byId is not null && sku.Length > 0 && !upper.Equals(byId.Sku?.ToUpperInvariant(), StringComparison.Ordinal) ? No($"SKU {sku} is not the SKU of “{byId.Name}”.")
+                    return parent is null ? No(sku.Length == 0 ? Say("The row needs a ProductId or a SKU.", "يحتاج الصف ProductId أو SKU.") : Say($"No product found for SKU {sku}.", $"لا يوجد منتج له SKU {sku}."))
+                        : byId is not null && sku.Length > 0 && !upper.Equals(byId.Sku?.ToUpperInvariant(), StringComparison.Ordinal) ? No(Say($"SKU {sku} is not the SKU of “{byId.Name}”.", $"الكود {sku} ليس كود «{byId.Name}»."))
                         : (parent, null, $"product {parent.Id}");
                 case "variant":
                     var bySku = variantBySku.GetValueOrDefault(upper);
                     var byKey = Guid.TryParse(variantText, out var variantId) ? variants.GetValueOrDefault(variantId) : null;
                     if ((variantText.Length > 0 && byKey is null) || (sku.Length > 0 && bySku is null))
                     {
-                        return No($"No variant found for {(variantText.Length > 0 && byKey is null ? "VariantId " + variantText : "SKU " + sku)}.");
+                        return No(Say($"No variant found for {(variantText.Length > 0 && byKey is null ? "VariantId " + variantText : "SKU " + sku)}.", $"لا يوجد خيار له {(variantText.Length > 0 && byKey is null ? "VariantId " + variantText : "SKU " + sku)}."));
                     }
 
                     if ((byKey ?? bySku) is not { } found)
                     {
-                        return No("A variant's row needs its SKU or its VariantId.");
+                        return No(Say("A variant's row needs its SKU or its VariantId.", "يحتاج صف الخيار SKU أو VariantId."));
                     }
 
-                    return byKey is not null && bySku is not null && byKey != bySku ? No($"VariantId and SKU {sku} are two different variants.")
-                        : idText.Length > 0 && byId?.Id != found.ProductId ? No($"SKU {found.Sku} belongs to another product than ProductId {idText}.")
+                    return byKey is not null && bySku is not null && byKey != bySku ? No(Say($"VariantId and SKU {sku} are two different variants.", $"المكتوب في VariantId والكود {sku} خياران مختلفان."))
+                        : idText.Length > 0 && byId?.Id != found.ProductId ? No(Say($"SKU {found.Sku} belongs to another product than ProductId {idText}.", $"الكود {found.Sku} تابع لمنتج غير ProductId {idText}."))
                         : products.TryGetValue(found.ProductId, out var owner) ? (owner, found, $"variant {found.Id}")
-                        : No($"The product of SKU {found.Sku} was deleted.");
+                        : No(Say($"The product of SKU {found.Sku} was deleted.", $"منتج الكود {found.Sku} محذوف."));
                 default:
-                    return No($"RecordType “{type}” is not known. Write Product or Variant.");
+                    return No(Say($"RecordType “{type}” is not known. Write Product or Variant.", $"قيمة RecordType «{type}» غير معروفة. اكتب Product أو Variant."));
             }
         }
     }
@@ -310,16 +311,16 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
             switch (SheetText.Filters(definitions, heading))
             {
                 case []:
-                    warnings.Add(new FilterImportIssue(1, $"Column “{heading}” is not one of your filters, so it was ignored."));
+                    warnings.Add(new FilterImportIssue(1, Say($"Column “{heading}” is not one of your filters, so it was ignored.", $"العمود «{heading}» ليس من فلاترك، لذلك تم تجاهله.")));
                     break;
                 case [var filter] when columns.Any(x => x.Filter == filter):
-                    errors.Add(new FilterImportIssue(1, $"Column “{heading}” repeats the filter “{filter.NameEn}”."));
+                    errors.Add(new FilterImportIssue(1, Say($"Column “{heading}” repeats the filter “{filter.NameEn}”.", $"العمود «{heading}» يكرر الفلتر «{filter.NameEn}».")));
                     break;
                 case [var filter]:
                     columns.Add((c, filter));
                     break;
                 case var several:
-                    errors.Add(new FilterImportIssue(1, $"Column “{heading}” could be any of {several.Count} filters. Write the key of the one you mean: {string.Join(", ", several.Select(d => d.Key))}."));
+                    errors.Add(new FilterImportIssue(1, Say($"Column “{heading}” could be any of {several.Count} filters. Write the key of the one you mean: {string.Join(", ", several.Select(d => d.Key))}.", $"العمود «{heading}» ينطبق على {several.Count} فلاتر. اكتب مفتاح المقصود: {string.Join(", ", several.Select(d => d.Key))}.")));
                     break;
             }
         }
@@ -341,20 +342,20 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
             }
             else if (found.Count > 1)
             {
-                refuse($"“{text}” could be any of {found.Count} values of “{filter.NameEn}”. Write the key of the one you mean: {string.Join(", ", found.Select(v => v.Value))}.");
+                refuse(Say($"“{text}” could be any of {found.Count} values of “{filter.NameEn}”. Write the key of the one you mean: {string.Join(", ", found.Select(v => v.Value))}.", $"«{text}» تنطبق على {found.Count} قيم في «{filter.NameEn}». اكتب مفتاح المقصودة: {string.Join(", ", found.Select(v => v.Value))}."));
             }
             else if (!allowNew)
             {
-                refuse($"“{text}” is not a value of “{filter.NameEn}”. Add it to the filter first (or allow new values).");
+                refuse(Say($"“{text}” is not a value of “{filter.NameEn}”. Add it to the filter first (or allow new values).", $"«{text}» ليست قيمة في «{filter.NameEn}». أضفها إلى الفلتر أولًا (أو اسمح بإنشاء القيم الجديدة)."));
             }
             else if (slug.Length == 0 || text.Length > 200)
             {
-                refuse($"“{text}” is not a usable value.");
+                refuse(Say($"“{text}” is not a usable value.", $"«{text}» لا تصلح كقيمة."));
             }
             else if (filter.Values.FirstOrDefault(v => v.Value == slug)?.LabelEn is { } taken
                 || (newValues.TryGetValue((filter.Id, slug), out taken) && SheetText.Loose(taken) != SheetText.Loose(text)))
             {
-                refuse($"“{text}” would get the key “{slug}”, which “{taken}” has. Add it to “{filter.NameEn}” by hand with a key of its own.");
+                refuse(Say($"“{text}” would get the key “{slug}”, which “{taken}” has. Add it to “{filter.NameEn}” by hand with a key of its own.", $"سيكون مفتاح «{text}» هو «{slug}»، وهو مستخدم للقيمة «{taken}». أضفها يدويًا إلى «{filter.NameEn}» بمفتاح خاص بها."));
             }
             else
             {

@@ -5,6 +5,7 @@ using HAMBOX.Modules.Catalog.Domain.Filters;
 using HAMBOX.SharedKernel.Results;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.Filters;
 
@@ -32,7 +33,7 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
         string Cell(int row, string name) => header.IndexOf(name.ToLowerInvariant()) is >= 0 and var i && i < rows[row].Count ? rows[row][i].Trim() : string.Empty;
         if (!header.Contains("filterkey") && !header.Contains("filtername"))
         {
-            errors.Add(new FilterImportIssue(1, "The sheet needs a FilterKey (or FilterName) column."));
+            errors.Add(new FilterImportIssue(1, Say("The sheet needs a FilterKey (or FilterName) column.", "يحتاج الشيت عمود FilterKey (أو FilterName).")));
             return Result.Success(new FilterImportPreviewDto(rows.Count, 0, 0, 0, errors, warnings, [], [], false, null));
         }
 
@@ -52,8 +53,8 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
             if (key.Length == 0 || named.Count > 1)
             {
                 errors.Add(new FilterImportIssue(r + 2, key.Length == 0
-                    ? "The row has no filter key or name."
-                    : $"{named.Count} filters are named “{name}”. Fill in FilterKey: {string.Join(", ", named.Select(d => d.Key))}."));
+                    ? Say("The row has no filter key or name.", "الصف ليس به مفتاح فلتر ولا اسمه.")
+                    : Say($"{named.Count} filters are named “{name}”. Fill in FilterKey: {string.Join(", ", named.Select(d => d.Key))}.", $"يوجد {named.Count} فلاتر بالاسم «{name}». اكتب FilterKey: {string.Join(", ", named.Select(d => d.Key))}.")));
                 continue;
             }
 
@@ -79,7 +80,7 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
                 filter?.ShowWhenEmpty ?? false, filter?.DefaultExpanded ?? true, filter?.SortOrder ?? nextSort, filter?.GetScopeCategoryIds() ?? []);
             if (filter is null && optionGroupKeys.Contains(key))
             {
-                errors.Add(new FilterImportIssue(group[0] + 2, $"“{key}” is already the key of a product option group."));
+                errors.Add(new FilterImportIssue(group[0] + 2, Say($"“{key}” is already the key of a product option group.", $"«{key}» مستخدم بالفعل كمفتاح لمجموعة خيارات منتجات.")));
                 continue;
             }
 
@@ -94,7 +95,7 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
                     .DistinctBy(x => x.Value).ToList();
                 if (stated.Count > 1)
                 {
-                    errors.Add(new FilterImportIssue(stated[1].Row + 2, $"{field} of “{key}” is given more than once with different values."));
+                    errors.Add(new FilterImportIssue(stated[1].Row + 2, Say($"{field} of “{key}” is given more than once with different values.", $"عمود {field} للفلتر «{key}» مكتوب أكثر من مرة بقيم مختلفة.")));
                 }
                 else if (stated.Count == 1)
                 {
@@ -120,12 +121,12 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
                 settings = settings with { Categories = v.Length == 0 ? [] : v.Split('|').Select(s => idBySlug[s]).ToList() });
             if (settings.NameEn.Length == 0)
             {
-                errors.Add(new FilterImportIssue(group[0] + 2, $"The new filter “{key}” needs a FilterName."));
+                errors.Add(new FilterImportIssue(group[0] + 2, Say($"The new filter “{key}” needs a FilterName.", $"الفلتر الجديد «{key}» يحتاج FilterName.")));
             }
 
             if (filter is { IsMultiSelect: true } && !settings.Multi && await CarriesSeveralAsync(filter.Id, cancellationToken))
             {
-                warnings.Add(new FilterImportIssue(group[0] + 2, $"“{settings.NameEn}” will take one value, but some products or variants have several. They keep them until they are edited."));
+                warnings.Add(new FilterImportIssue(group[0] + 2, Say($"“{settings.NameEn}” will take one value, but some products or variants have several. They keep them until they are edited.", $"سيقبل الفلتر «{settings.NameEn}» قيمة واحدة، لكن بعض المنتجات أو الخيارات لها عدة قيم. ستبقى كما هي حتى تُعدَّل.")));
             }
 
             // ---------- its values ----------
@@ -140,7 +141,7 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
                 {
                     if ((labelAr ?? active ?? sort) is not null)
                     {
-                        errors.Add(new FilterImportIssue(r + 2, "The row sets something for a value without saying which: fill in ValueKey."));
+                        errors.Add(new FilterImportIssue(r + 2, Say("The row sets something for a value without saying which: fill in ValueKey.", "الصف يغيّر قيمة دون تحديدها: اكتب ValueKey.")));
                     }
 
                     continue;
@@ -152,14 +153,14 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
                 if (labelled.Count > 1 || valueKey.Length == 0 || (valueText.Length == 0 && labelled.Count == 0 && value is not null && SheetText.Loose(value.LabelEn) != SheetText.Loose(label)))
                 {
                     errors.Add(new FilterImportIssue(r + 2, valueKey.Length == 0
-                        ? $"“{(valueText.Length > 0 ? valueText : label)}” can't be a key. Fill in ValueKey with letters or numbers."
-                        : $"It is not clear which value “{label}” is. Fill in ValueKey."));
+                        ? Say($"“{(valueText.Length > 0 ? valueText : label)}” can't be a key. Fill in ValueKey with letters or numbers.", $"«{(valueText.Length > 0 ? valueText : label)}» لا يصلح كمفتاح. اكتب ValueKey بحروف إنجليزية أو أرقام.")
+                        : Say($"It is not clear which value “{label}” is. Fill in ValueKey.", $"غير واضح أي قيمة هي «{label}». اكتب ValueKey.")));
                     continue;
                 }
 
                 if (!seen.Add(valueKey))
                 {
-                    errors.Add(new FilterImportIssue(r + 2, $"The value “{valueKey}” of “{key}” appears more than once in the sheet."));
+                    errors.Add(new FilterImportIssue(r + 2, Say($"The value “{valueKey}” of “{key}” appears more than once in the sheet.", $"القيمة «{valueKey}» للفلتر «{key}» مكررة في الشيت.")));
                     continue;
                 }
 
@@ -173,7 +174,7 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
                 {
                     if (label.Length == 0)
                     {
-                        errors.Add(new FilterImportIssue(r + 2, $"The new value “{valueText}” needs a ValueLabel."));
+                        errors.Add(new FilterImportIssue(r + 2, Say($"The new value “{valueText}” needs a ValueLabel.", $"القيمة الجديدة «{valueText}» تحتاج ValueLabel.")));
                         continue;
                     }
 
@@ -234,7 +235,7 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
         var fingerprint = SheetText.Fingerprint(changes.Select(c => $"{c.Change.FilterKey}|{c.Change.ValueKey}|{c.Change.Field}|{c.Change.OldValues}|{c.Change.NewValues}"));
         if (request.Apply && request.Fingerprint is { Length: > 0 } previewed && previewed != fingerprint && errors.Count == 0)
         {
-            errors.Add(new FilterImportIssue(0, "Something this sheet touches was changed after the preview. Preview it again before applying."));
+            errors.Add(new FilterImportIssue(0, Say("Something this sheet touches was changed after the preview. Preview it again before applying.", "تغيّر شيء مما يعدّله هذا الشيت بعد المعاينة. افحصه مرة أخرى قبل التطبيق.")));
         }
 
         FilterImportLog? log = null;
@@ -262,14 +263,14 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
         {
             var rule = field switch
             {
-                "FilterSort" or "ValueSort" => "a whole number of 0 or more",
-                "FilterName" or "FilterNameAr" or "ValueLabel" or "ValueLabelAr" => $"at most {MaxNameLength} characters",
-                "OnlyInCategories" => $"category slugs that exist (at most {MaxCategories}), separated by |",
-                _ => "yes or no",
+                "FilterSort" or "ValueSort" => Say("a whole number of 0 or more", "رقمًا صحيحًا من 0 فأكثر"),
+                "FilterName" or "FilterNameAr" or "ValueLabel" or "ValueLabelAr" => Say($"at most {MaxNameLength} characters", $"{MaxNameLength} حرف على الأكثر"),
+                "OnlyInCategories" => Say($"category slugs that exist (at most {MaxCategories}), separated by |", $"قائمة slug لفئات موجودة (بحد أقصى {MaxCategories}) تفصل بينها علامة |"),
+                _ => Say("yes or no", "yes أو no"),
             };
             if (field != "OnlyInCategories") // each unknown category has said so by its name
             {
-                errors.Add(new FilterImportIssue(row + 2, $"{field} must be {rule}, not “{(text.Length > 60 ? text[..60] + "…" : text)}”."));
+                errors.Add(new FilterImportIssue(row + 2, Say($"{field} must be {rule}, not “{(text.Length > 60 ? text[..60] + "…" : text)}”.", $"يجب أن يكون {field} {rule}، وليس «{(text.Length > 60 ? text[..60] + "…" : text)}».")));
             }
 
             return null;
@@ -292,8 +293,8 @@ internal sealed class ImportFilterDefinitionsCommandHandler(ICatalogDbContext db
             if (unknown.Count > 0 || slugs.Count > MaxCategories)
             {
                 errors.Add(new FilterImportIssue(row + 2, unknown.Count > 0
-                    ? $"OnlyInCategories: no category has the slug {string.Join(", ", unknown.Select(s => $"“{s}”"))}."
-                    : $"OnlyInCategories takes at most {MaxCategories} categories."));
+                    ? Say($"OnlyInCategories: no category has the slug {string.Join(", ", unknown.Select(s => $"“{s}”"))}.", $"عمود OnlyInCategories: لا توجد فئة لها الـ slug {string.Join(", ", unknown.Select(s => $"«{s}»"))}.")
+                    : Say($"OnlyInCategories takes at most {MaxCategories} categories.", $"عمود OnlyInCategories يقبل {MaxCategories} فئة على الأكثر.")));
                 return null;
             }
 

@@ -3,6 +3,7 @@ using HAMBOX.Modules.Catalog.Application.Services;
 using HAMBOX.Modules.Catalog.Application.Features.Products;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -171,15 +172,15 @@ public static partial class CatalogImportMatcher
         {
             if (reference is not null && fileProducts.TryGetValue(reference.Trim(), out var inFile) && inFile.Broken)
             {
-                errors.Add($"The row of product '{reference}' has errors.");
+                errors.Add(Say($"The row of product '{reference}' has errors.", $"صف المنتج «{reference}» به أخطاء."));
                 return;
             }
 
             errors.Add(index.Deleted.Find(reference) is not null
-                ? $"Product '{reference}' is deleted. Restore it first, or name another parent."
+                ? Say($"Product '{reference}' is deleted. Restore it first, or name another parent.", $"المنتج «{reference}» محذوف. استعده أولًا، أو اكتب منتجًا آخر.")
                 : index.Live.IsAmbiguous(reference)
-                    ? $"'{reference}' matches more than one product. Use its full SKU."
-                    : $"Product '{reference}' was not found.");
+                    ? Say($"'{reference}' matches more than one product. Use its full SKU.", $"«{reference}» ينطبق على أكثر من منتج. اكتب كود SKU كاملًا.")
+                    : Say($"Product '{reference}' was not found.", $"المنتج «{reference}» غير موجود."));
             issues.Add(new("ProductImportKey", reference ?? string.Empty, "UnknownProduct"));
         }
 
@@ -252,7 +253,7 @@ public static partial class CatalogImportMatcher
 
             if (string.IsNullOrWhiteSpace(row.Key))
             {
-                errors.Add("GroupKey is required.");
+                errors.Add(Say("GroupKey is required.", "عمود GroupKey مطلوب."));
             }
 
             TooLong(errors, "GroupKey", row.Key, OptionKeyMaxLength);
@@ -272,7 +273,7 @@ public static partial class CatalogImportMatcher
                 if (key is not null && match is null
                     && !knownPairs.Contains((key, Fold(p.Group), Fold(p.Value))) && !optionsInFile.Contains((key, Fold(p.Group), Fold(p.Value))))
                 {
-                    errors.Add($"Parent variant group '{row.ParentKey}' was not found.");
+                    errors.Add(Say($"Parent variant group '{row.ParentKey}' was not found.", $"مجموعة الخيارات الأم «{row.ParentKey}» غير موجودة."));
                     issues.Add(new("ParentKey", row.ParentKey, "UnknownVariantGroup"));
                 }
             }
@@ -283,15 +284,15 @@ public static partial class CatalogImportMatcher
                 if (key is not null && match is null)
                 {
                     errors.Add(knownGroups.Contains((key, Fold(row.ParentKey))) || groupsInFile.Contains((key, Fold(row.ParentKey)))
-                        ? $"Parent '{row.ParentKey}' must also name the option that reveals this group, e.g. {row.ParentKey}=Value."
-                        : $"Parent variant group '{row.ParentKey}' was not found.");
+                        ? Say($"Parent '{row.ParentKey}' must also name the option that reveals this group, e.g. {row.ParentKey}=Value.", $"يجب أن تحدد «{row.ParentKey}» أيضًا القيمة التي تُظهر هذه المجموعة، مثل {row.ParentKey}=Value.")
+                        : Say($"Parent variant group '{row.ParentKey}' was not found.", $"مجموعة الخيارات الأم «{row.ParentKey}» غير موجودة."));
                     issues.Add(new("ParentKey", row.ParentKey, "UnknownVariantGroup"));
                 }
             }
 
             if (!seenGroups.Add((key ?? Fold(row.ProductImportKey), Fold(row.Key), Fold(row.ParentKey))))
             {
-                errors.Add($"Variant group '{row.Key}' appears more than once for product '{row.ProductImportKey}'.");
+                errors.Add(Say($"Variant group '{row.Key}' appears more than once for product '{row.ProductImportKey}'.", $"مجموعة الخيارات «{row.Key}» مكررة للمنتج «{row.ProductImportKey}»."));
                 issues.Add(new("GroupKey", row.Key, "DuplicateVariantGroup"));
             }
 
@@ -350,13 +351,13 @@ public static partial class CatalogImportMatcher
             }
             else if (!validGroups.Contains((key, Fold(row.GroupKey))))
             {
-                errors.Add($"Variant group '{row.GroupKey}' was not found.");
+                errors.Add(Say($"Variant group '{row.GroupKey}' was not found.", $"مجموعة الخيارات «{row.GroupKey}» غير موجودة."));
                 issues.Add(new("GroupKey", row.GroupKey, "UnknownVariantGroup"));
             }
 
             if (string.IsNullOrWhiteSpace(row.Value))
             {
-                errors.Add("Value is required.");
+                errors.Add(Say("Value is required.", "عمود Value مطلوب."));
             }
 
             TooLong(errors, "Value", row.Value, OptionKeyMaxLength);
@@ -364,7 +365,7 @@ public static partial class CatalogImportMatcher
             TooLong(errors, "LabelAr", row.LabelAr, OptionLabelMaxLength);
             if (!seenOptions.Add((key ?? Fold(row.ProductImportKey), Fold(row.GroupKey), Fold(row.Value))))
             {
-                errors.Add($"Variant option '{row.Value}' appears more than once for product '{row.ProductImportKey}'.");
+                errors.Add(Say($"Variant option '{row.Value}' appears more than once for product '{row.ProductImportKey}'.", $"القيمة «{row.Value}» مكررة للمنتج «{row.ProductImportKey}»."));
                 issues.Add(new("Value", row.Value, "DuplicateVariantOption"));
             }
 
@@ -435,12 +436,12 @@ public static partial class CatalogImportMatcher
             InvalidOperation(errors, row.InvalidOperation);
             if (string.IsNullOrWhiteSpace(row.NameEn) && existing is null)
             {
-                errors.Add("NameEn is required.");
+                errors.Add(Say("NameEn is required.", "الاسم الإنجليزي (NameEN) مطلوب."));
             }
 
             if ((row.NameEn ?? string.Empty).Length > ProductNameMaxLength || (row.NameAr ?? string.Empty).Length > ProductNameMaxLength)
             {
-                errors.Add($"Product names must be {ProductNameMaxLength} characters or fewer.");
+                errors.Add(Say($"Product names must be {ProductNameMaxLength} characters or fewer.", $"يجب ألا يزيد اسم المنتج على {ProductNameMaxLength} حرف."));
             }
 
             TooLong(errors, "SKU", row.ParentSku, SkuMaxLength);
@@ -449,20 +450,20 @@ public static partial class CatalogImportMatcher
 
             if (row.Price is < 0)
             {
-                errors.Add("Price must not be negative.");
+                errors.Add(Say("Price must not be negative.", "لا يمكن أن يكون السعر سالبًا."));
             }
             else if (row.Price > ProductPublishGuard.MaxPrice)
             {
-                errors.Add($"Price must not exceed {ProductPublishGuard.MaxPrice:N0}.");
+                errors.Add(Say($"Price must not exceed {ProductPublishGuard.MaxPrice:N0}.", $"يجب ألا يزيد السعر على {ProductPublishGuard.MaxPrice:N0}."));
             }
 
             if (row.StockQuantity < 0)
             {
-                errors.Add("StockQuantity must not be negative.");
+                errors.Add(Say("StockQuantity must not be negative.", "لا يمكن أن يكون StockQuantity سالبًا."));
             }
             else if (row.StockQuantity > ProductStockMaxQuantity)
             {
-                errors.Add($"StockQuantity must not exceed {ProductStockMaxQuantity:N0}.");
+                errors.Add(Say($"StockQuantity must not exceed {ProductStockMaxQuantity:N0}.", $"يجب ألا يزيد StockQuantity على {ProductStockMaxQuantity:N0}."));
             }
 
             UnknownClearFields(errors, row.ClearFields, ProductClearFields);
@@ -481,7 +482,7 @@ public static partial class CatalogImportMatcher
                 }
                 else
                 {
-                    errors.Add("Status must be Draft, Active, Inactive or Archived.");
+                    errors.Add(Say("Status must be Draft, Active, Inactive or Archived.", "يجب أن تكون الحالة Draft أو Active أو Inactive أو Archived."));
                 }
             }
 
@@ -495,7 +496,7 @@ public static partial class CatalogImportMatcher
             {
                 if (scope.CategoryProblem(slug) is { } additionalProblem)
                 {
-                    errors.Add($"Additional category: {additionalProblem}");
+                    errors.Add(Say($"Additional category: {additionalProblem}", $"فئة إضافية: {additionalProblem}"));
                     issues.Add(new("AdditionalCategorySlugs", slug, "UnknownCategory"));
                 }
             }
@@ -513,43 +514,43 @@ public static partial class CatalogImportMatcher
             {
                 if (!skusInFile.Add(row.ParentSku!))
                 {
-                    errors.Add($"Parent SKU '{row.ParentSku}' appears more than once in the file.");
+                    errors.Add(Say($"Parent SKU '{row.ParentSku}' appears more than once in the file.", $"كود المنتج «{row.ParentSku}» مكرر في الملف."));
                     issues.Add(new("SKU", row.ParentSku!, "DuplicateSku"));
                 }
 
                 if (existing is null && index.Live.IsAmbiguous(row.ParentSku))
                 {
-                    errors.Add($"'{row.ParentSku}' matches more than one product. Use its full SKU.");
+                    errors.Add(Say($"'{row.ParentSku}' matches more than one product. Use its full SKU.", $"«{row.ParentSku}» ينطبق على أكثر من منتج. اكتب كود SKU كاملًا."));
                 }
                 else if (existing is null && index.Deleted.Find(row.ParentSku) is not null)
                 {
-                    errors.Add($"SKU '{row.ParentSku}' belongs to a deleted product. Restore that product to update it, or use another SKU.");
+                    errors.Add(Say($"SKU '{row.ParentSku}' belongs to a deleted product. Restore that product to update it, or use another SKU.", $"كود SKU «{row.ParentSku}» لمنتج محذوف. استعد المنتج لتعديله، أو استخدم كودًا آخر."));
                     issues.Add(new("SKU", row.ParentSku!, "DeletedSku"));
                 }
                 else if (existing is null && variantBySku.ContainsKey(row.ParentSku!))
                 {
-                    errors.Add($"SKU '{row.ParentSku}' belongs to a variant. Set RecordType to Variant to update it.");
+                    errors.Add(Say($"SKU '{row.ParentSku}' belongs to a variant. Set RecordType to Variant to update it.", $"كود SKU «{row.ParentSku}» لخيار وليس لمنتج. اكتب Variant في عمود RecordType لتعديله."));
                     issues.Add(new("SKU", row.ParentSku!, "DuplicateSku"));
                 }
 
                 if (row.Operation == CatalogImportOperation.Create && existing is not null)
                 {
-                    errors.Add($"Parent SKU '{row.ParentSku}' already exists; Create was requested, so the row was skipped.");
+                    errors.Add(Say($"Parent SKU '{row.ParentSku}' already exists; Create was requested, so the row was skipped.", $"كود المنتج «{row.ParentSku}» موجود بالفعل، والصف يطلب Create، لذلك تم تخطيه."));
                 }
 
                 if (row.Operation is CatalogImportOperation.Update or CatalogImportOperation.Move or CatalogImportOperation.Replace && existing is null)
                 {
-                    errors.Add($"Parent SKU '{row.ParentSku}' was not found; {row.Operation} requires an existing parent.");
+                    errors.Add(Say($"Parent SKU '{row.ParentSku}' was not found; {row.Operation} requires an existing parent.", $"كود المنتج «{row.ParentSku}» غير موجود، والعملية {row.Operation} تحتاج منتجًا موجودًا."));
                     issues.Add(new("SKU", row.ParentSku!, "UnknownParentSku"));
                 }
             }
             else if (found is null && string.IsNullOrWhiteSpace(row.CategorySlug) && index.ByName[Fold(row.NameEn)].Take(3).ToList() is { Count: > 0 } named)
             {
                 errors.Add(
-                    $"A product called '{row.NameEn}' already exists. Add its SKU to update it ({string.Join(", ", named.Select(p => p.ParentSku ?? CatalogProductLookup.ShortCode(p.Id)))}), or a new SKU to create another.");
+                    Say($"A product called '{row.NameEn}' already exists. Add its SKU to update it ({string.Join(", ", named.Select(p => p.ParentSku ?? CatalogProductLookup.ShortCode(p.Id)))}), or a new SKU to create another.", $"يوجد منتج بالاسم «{row.NameEn}». اكتب كود SKU الخاص به لتعديله ({string.Join(", ", named.Select(p => p.ParentSku ?? CatalogProductLookup.ShortCode(p.Id)))})، أو كودًا جديدًا لإنشاء منتج آخر."));
             }
 
-            ModeProblem(errors, scope.Mode, existing is not null, $"Product '{row.ParentSku ?? row.NameEn}'");
+            ModeProblem(errors, scope.Mode, existing is not null, Say($"Product '{row.ParentSku ?? row.NameEn}'", $"المنتج «{row.ParentSku ?? row.NameEn}»"));
 
             if (errors.Count > 0)
             {
@@ -594,18 +595,18 @@ public static partial class CatalogImportMatcher
 
         if (staysDraft > 0)
         {
-            scope.Warnings.Add($"{staysDraft} new product(s) ask for another status but are created as Draft: publish them after checking them.");
+            scope.Warnings.Add(Say($"{staysDraft} new product(s) ask for another status but are created as Draft: publish them after checking them.", $"عدد المنتجات الجديدة التي تطلب حالة أخرى لكنها ستُنشأ كمسودة (Draft): {staysDraft}. انشرها بعد مراجعتها."));
         }
 
         if (uncategorized > 0)
         {
-            scope.Warnings.Add($"{uncategorized} new product(s) have no PrimaryCategory and go under Uncategorized.");
+            scope.Warnings.Add(Say($"{uncategorized} new product(s) have no PrimaryCategory and go under Uncategorized.", $"عدد المنتجات الجديدة بلا PrimaryCategory والتي ستوضع تحت «غير مصنف»: {uncategorized}."));
         }
 
         if (lookalikes.Count > 0)
         {
             scope.Warnings.Add(
-                $"{lookalikes.Count} new product(s) have the name of an existing one, so they may be duplicates: {string.Join(", ", lookalikes.Take(5))}{(lookalikes.Count > 5 ? "…" : ".")}");
+                Say($"{lookalikes.Count} new product(s) have the name of an existing one, so they may be duplicates: {string.Join(", ", lookalikes.Take(5))}{(lookalikes.Count > 5 ? "…" : ".")}", $"عدد المنتجات الجديدة التي تحمل اسم منتج موجود وقد تكون مكررة: {lookalikes.Count}. {string.Join(", ", lookalikes.Take(5))}{(lookalikes.Count > 5 ? "…" : ".")}"));
         }
 
         return result;
@@ -737,19 +738,19 @@ public static partial class CatalogImportMatcher
             InvalidOperation(errors, row.InvalidOperation);
             if (!hasSku && scope.SkuStrategy == CatalogSkuStrategy.UseImportedSku)
             {
-                errors.Add("Sku is required.");
+                errors.Add(Say("Sku is required.", "كود SKU مطلوب."));
             }
 
             TooLong(errors, "SKU", row.Sku, SkuMaxLength);
             if (hasSku && !skusInFile.Add(row.Sku!))
             {
-                errors.Add($"Variant SKU '{row.Sku}' appears more than once in the file.");
+                errors.Add(Say($"Variant SKU '{row.Sku}' appears more than once in the file.", $"كود الخيار «{row.Sku}» مكرر في الملف."));
                 issues.Add(new("Sku", row.Sku!, "DuplicateSku"));
             }
 
             if (existing is null && hasSku && index.Live.Find(row.Sku) is not null)
             {
-                errors.Add($"SKU '{row.Sku}' belongs to a product. Set RecordType to Parent to update it.");
+                errors.Add(Say($"SKU '{row.Sku}' belongs to a product. Set RecordType to Parent to update it.", $"كود SKU «{row.Sku}» لمنتج وليس لخيار. اكتب Parent في عمود RecordType لتعديله."));
                 issues.Add(new("Sku", row.Sku!, "DuplicateSku"));
             }
 
@@ -758,12 +759,12 @@ public static partial class CatalogImportMatcher
             if (orphaned && (target is null || row.Operation != CatalogImportOperation.Move))
             {
                 errors.Add(
-                    $"SKU '{row.Sku}' belongs to a variant of a deleted product. Restore that product, or set Operation to Move to place the variant under the ParentSKU of this row.");
+                    Say($"SKU '{row.Sku}' belongs to a variant of a deleted product. Restore that product, or set Operation to Move to place the variant under the ParentSKU of this row.", $"كود SKU «{row.Sku}» لخيار تابع لمنتج محذوف. استعد المنتج، أو اكتب Move في عمود Operation لنقل الخيار إلى المنتج المكتوب في ParentSKU."));
                 issues.Add(new("Sku", row.Sku!, "DeletedSku"));
             }
             else if (string.IsNullOrWhiteSpace(row.ProductImportKey))
             {
-                errors.Add("ParentSKU is required for a new variant.");
+                errors.Add(Say("ParentSKU is required for a new variant.", "عمود ParentSKU مطلوب للخيار الجديد."));
             }
             else if (target is null)
             {
@@ -773,27 +774,27 @@ public static partial class CatalogImportMatcher
             var moving = existing is not null && target is not null && target != existing.ProductId.ToString();
             if (moving && row.Operation == CatalogImportOperation.Update)
             {
-                errors.Add($"Variant '{row.Sku}' belongs to another parent. Set Operation to Move to move it.");
+                errors.Add(Say($"Variant '{row.Sku}' belongs to another parent. Set Operation to Move to move it.", $"الخيار «{row.Sku}» تابع لمنتج آخر. اكتب Move في عمود Operation لنقله."));
             }
 
             if (row.PriceOverride is < 0)
             {
-                errors.Add("PriceOverride must not be negative.");
+                errors.Add(Say("PriceOverride must not be negative.", "لا يمكن أن يكون PriceOverride سالبًا."));
             }
 
             if (row.ComparePrice is < 0)
             {
-                errors.Add("ComparePrice must not be negative.");
+                errors.Add(Say("ComparePrice must not be negative.", "لا يمكن أن يكون ComparePrice سالبًا."));
             }
 
             if (row.PriceOverride > ProductPublishGuard.MaxPrice || row.ComparePrice > ProductPublishGuard.MaxPrice)
             {
-                errors.Add($"Prices must not exceed {ProductPublishGuard.MaxPrice:N0}.");
+                errors.Add(Say($"Prices must not exceed {ProductPublishGuard.MaxPrice:N0}.", $"يجب ألا تزيد الأسعار على {ProductPublishGuard.MaxPrice:N0}."));
             }
 
             if (row.LowStockThreshold < 0)
             {
-                errors.Add("LowStockThreshold must not be negative.");
+                errors.Add(Say("LowStockThreshold must not be negative.", "لا يمكن أن يكون LowStockThreshold سالبًا."));
             }
 
             UnknownClearFields(errors, row.ClearFields, VariantClearFields);
@@ -805,15 +806,15 @@ public static partial class CatalogImportMatcher
 
             if (row.Operation == CatalogImportOperation.Create && existing is not null)
             {
-                errors.Add($"Variant SKU '{row.Sku}' already exists; Create was requested, so the row was skipped.");
+                errors.Add(Say($"Variant SKU '{row.Sku}' already exists; Create was requested, so the row was skipped.", $"كود الخيار «{row.Sku}» موجود بالفعل، والصف يطلب Create، لذلك تم تخطيه."));
             }
 
             if (row.Operation is CatalogImportOperation.Update or CatalogImportOperation.Move or CatalogImportOperation.Replace or CatalogImportOperation.Skip && existing is null)
             {
-                errors.Add($"Variant SKU '{row.Sku}' was not found; {row.Operation} requires an existing variant.");
+                errors.Add(Say($"Variant SKU '{row.Sku}' was not found; {row.Operation} requires an existing variant.", $"كود الخيار «{row.Sku}» غير موجود، والعملية {row.Operation} تحتاج خيارًا موجودًا."));
             }
 
-            ModeProblem(errors, scope.Mode, existing is not null, $"Variant '{row.Sku}'");
+            ModeProblem(errors, scope.Mode, existing is not null, Say($"Variant '{row.Sku}'", $"الخيار «{row.Sku}»"));
 
             // ---------- the options the variant ends up with ----------
             var picked = PickedOptions(row, target, validPairs, errors, issues);
@@ -830,7 +831,7 @@ public static partial class CatalogImportMatcher
                 final = current.Where(p => validGroups.Contains((target!, p.Group))).ToList();
                 if (final.Count < current.Count && validGroups.Any(g => g.Item1 == target))
                 {
-                    errors.Add("VariantOptions is required: the new parent does not have the same option groups.");
+                    errors.Add(Say("VariantOptions is required: the new parent does not have the same option groups.", "عمود VariantOptions مطلوب: المنتج الجديد ليست له نفس مجموعات الخيارات."));
                 }
             }
             else
@@ -842,7 +843,7 @@ public static partial class CatalogImportMatcher
             if (optionsChanged && final.Count > 0 && target is not null && requiredRoots.TryGetValue(target, out var required)
                 && required.Where(g => final.All(p => p.Group != g)).ToList() is { Count: > 0 } missing && errors.Count == 0)
             {
-                errors.Add($"VariantOptions must give a value for: {string.Join(", ", missing.Select(m => m.ToLowerInvariant()))}.");
+                errors.Add(Say($"VariantOptions must give a value for: {string.Join(", ", missing.Select(m => m.ToLowerInvariant()))}.", $"يجب أن يحدد VariantOptions قيمة لكل من: {string.Join(", ", missing.Select(m => m.ToLowerInvariant()))}."));
             }
 
             if (optionsChanged && target is not null && errors.Count == 0)
@@ -853,7 +854,7 @@ public static partial class CatalogImportMatcher
                         && !final.Any(p => reveals.Contains($"{p.Group}={p.Value}")))
                     {
                         errors.Add(
-                            $"Option '{group}={value}' only applies when {string.Join(" or ", reveals.Order(StringComparer.Ordinal))} is chosen. Correct VariantOptions, and set ReplaceOptions to Yes if the variant should drop its old options.");
+                            Say($"Option '{group}={value}' only applies when {string.Join(" or ", reveals.Order(StringComparer.Ordinal))} is chosen. Correct VariantOptions, and set ReplaceOptions to Yes if the variant should drop its old options.", $"القيمة «{group}={value}» لا تنطبق إلا عند اختيار {string.Join(" أو ", reveals.Order(StringComparer.Ordinal))}. صحّح VariantOptions، واكتب Yes في ReplaceOptions إذا كان الخيار سيترك قيمه القديمة."));
                     }
                 }
             }
@@ -868,7 +869,7 @@ public static partial class CatalogImportMatcher
             {
                 if (!Enum.TryParse<ProductVariantStatus>(row.Status, ignoreCase: true, out var wanted) || !Enum.IsDefined(wanted))
                 {
-                    errors.Add("Status must be Draft, Active, Inactive or Archived.");
+                    errors.Add(Say("Status must be Draft, Active, Inactive or Archived.", "يجب أن تكون الحالة Draft أو Active أو Inactive أو Archived."));
                 }
                 else if (existing is null)
                 {
@@ -893,7 +894,7 @@ public static partial class CatalogImportMatcher
             membershipLinks += row.MembershipPlanId is not null && existing is null ? 1 : 0;
             if (final.Count == 0 && optionsChanged)
             {
-                scope.Warnings.Add($"Variant '{row.Sku}': no selected options; the row was imported without variant options.");
+                scope.Warnings.Add(Say($"Variant '{row.Sku}': no selected options; the row was imported without variant options.", $"الخيار «{row.Sku}»: لا توجد قيم محددة، لذلك يُستورد الصف بدونها."));
             }
 
             var archived = (row.Status ?? existing?.Status.ToString())?.Equals("Archived", StringComparison.OrdinalIgnoreCase) == true;
@@ -971,13 +972,13 @@ public static partial class CatalogImportMatcher
             .ToDictionary(g => g.Key, g => g.First().Sku);
         foreach (var (_, product, combination, _) in combinations.Where(c => !c.Checked))
         {
-            owners.TryAdd((product, combination), "another row of this file");
+            owners.TryAdd((product, combination), Say("another row of this file", "صف آخر في هذا الملف"));
         }
 
         foreach (var (row, product, combination, _) in combinations.Where(c => c.Checked))
         {
             var planned = result[row];
-            if (owners.TryAdd((product, combination), planned.Row.Sku ?? "another row of this file"))
+            if (owners.TryAdd((product, combination), planned.Row.Sku ?? Say("another row of this file", "صف آخر في هذا الملف")))
             {
                 continue;
             }
@@ -985,24 +986,24 @@ public static partial class CatalogImportMatcher
             result[row] = planned with
             {
                 Status = CatalogImportRowStatus.Invalid,
-                Errors = [$"Duplicate variant combination for product '{planned.Row.ProductImportKey}': '{owners[(product, combination)]}' already uses it."],
+                Errors = [Say($"Duplicate variant combination for product '{planned.Row.ProductImportKey}': '{owners[(product, combination)]}' already uses it.", $"نفس القيم مستخدمة في خيار آخر للمنتج «{planned.Row.ProductImportKey}»: «{owners[(product, combination)]}».")],
             };
         }
 
         if (membershipLinks > 0)
         {
-            scope.Warnings.Add($"{membershipLinks} variant(s): membership plan link was not migrated — reassign it manually.");
+            scope.Warnings.Add(Say($"{membershipLinks} variant(s): membership plan link was not migrated — reassign it manually.", $"عدد الخيارات التي لم يُنقل ربطها بخطة العضوية: {membershipLinks}. اربطها يدويًا."));
         }
 
         if (staysDraft > 0)
         {
-            scope.Warnings.Add($"{staysDraft} new variant(s) ask to be Active but have no price yet, so they are created as Draft.");
+            scope.Warnings.Add(Say($"{staysDraft} new variant(s) ask to be Active but have no price yet, so they are created as Draft.", $"عدد الخيارات الجديدة التي تطلب Active وليس لها سعر بعد، لذلك ستُنشأ كمسودة (Draft): {staysDraft}."));
         }
 
         if (unsavedNames > 0)
         {
             scope.Warnings.Add(
-                $"{unsavedNames} variant row(s) have a NameEN that is not the name built from their options; it is not saved. To give a variant a name of its own, write NameEN (or NameAR) in its OwnFields column.");
+                Say($"{unsavedNames} variant row(s) have a NameEN that is not the name built from their options; it is not saved. To give a variant a name of its own, write NameEN (or NameAR) in its OwnFields column.", $"عدد صفوف الخيارات التي بها NameEN مختلف عن الاسم المكوّن من القيم، ولن يُحفظ: {unsavedNames}. لإعطاء الخيار اسمًا خاصًا به، اكتب NameEN (أو NameAR) في عمود OwnFields."));
         }
 
         return result;
@@ -1051,7 +1052,7 @@ public static partial class CatalogImportMatcher
                 products[position] = row with
                 {
                     Status = CatalogImportRowStatus.Invalid,
-                    Errors = ["The product can't be made Active: it needs at least one Active variant with a price above zero. Add its variant rows with Status Active, or set their prices first."],
+                    Errors = [Say("The product can't be made Active: it needs at least one Active variant with a price above zero. Add its variant rows with Status Active, or set their prices first.", "لا يمكن تفعيل المنتج: يحتاج خيارًا واحدًا على الأقل بحالة Active وسعر أكبر من صفر. أضف صفوف خياراته بحالة Active، أو حدد أسعارها أولًا.")],
                 };
             }
         }
@@ -1074,18 +1075,18 @@ public static partial class CatalogImportMatcher
     private static string? StatusProblem(ProductStatus from, ProductStatus to) => (from, to) switch
     {
         _ when from == to => null,
-        (ProductStatus.Archived, not ProductStatus.Draft) => $"An archived product must go back to Draft before it can be {to}.",
-        (not ProductStatus.Archived, ProductStatus.Draft) => $"An {from} product can't go back to Draft. Use Inactive or Archived.",
-        (ProductStatus.Draft, ProductStatus.Inactive) => "A Draft product is already hidden: it can become Active or Archived, not Inactive.",
+        (ProductStatus.Archived, not ProductStatus.Draft) => Say($"An archived product must go back to Draft before it can be {to}.", $"يجب أن يعود المنتج المؤرشف إلى Draft قبل أن يصبح {to}."),
+        (not ProductStatus.Archived, ProductStatus.Draft) => Say($"An {from} product can't go back to Draft. Use Inactive or Archived.", $"لا يمكن أن يعود منتج بحالة {from} إلى Draft. استخدم Inactive أو Archived."),
+        (ProductStatus.Draft, ProductStatus.Inactive) => Say("A Draft product is already hidden: it can become Active or Archived, not Inactive.", "المنتج بحالة Draft مخفي بالفعل: يمكن أن يصبح Active أو Archived، وليس Inactive."),
         _ => null,
     };
 
     private static string? VariantStatusProblem(ProductVariantStatus from, ProductVariantStatus to, decimal? price) => (from, to) switch
     {
         _ when from == to => null,
-        (_, ProductVariantStatus.Draft) => $"An {from} variant can't go back to Draft. Use Inactive or Archived.",
-        (ProductVariantStatus.Archived, ProductVariantStatus.Inactive) => "An archived variant must be made Active before it can be Inactive.",
-        (_, ProductVariantStatus.Active) when price is not > 0 => "The variant can't be made Active without a price above zero.",
+        (_, ProductVariantStatus.Draft) => Say($"An {from} variant can't go back to Draft. Use Inactive or Archived.", $"لا يمكن أن يعود خيار بحالة {from} إلى Draft. استخدم Inactive أو Archived."),
+        (ProductVariantStatus.Archived, ProductVariantStatus.Inactive) => Say("An archived variant must be made Active before it can be Inactive.", "يجب أن يصبح الخيار المؤرشف Active قبل أن يصبح Inactive."),
+        (_, ProductVariantStatus.Active) when price is not > 0 => Say("The variant can't be made Active without a price above zero.", "لا يمكن تفعيل الخيار بلا سعر أكبر من صفر."),
         _ => null,
     };
 
@@ -1125,12 +1126,12 @@ public static partial class CatalogImportMatcher
                 var choice = (Fold(pair.Key), Fold(pair.Value));
                 if (target is not null && !validPairs.Contains((target, choice.Item1, choice.Item2)))
                 {
-                    errors.Add($"Variant option '{pair.Key}={pair.Value}' was not found.");
+                    errors.Add(Say($"Variant option '{pair.Key}={pair.Value}' was not found.", $"القيمة «{pair.Key}={pair.Value}» غير موجودة."));
                     issues.Add(new("SelectedOptionPairs", $"{pair.Key}={pair.Value}", "UnknownVariantOption"));
                 }
                 else if (picked.Any(p => p.Group == choice.Item1 && p != choice))
                 {
-                    errors.Add($"VariantOptions gives '{pair.Key}' more than one value.");
+                    errors.Add(Say($"VariantOptions gives '{pair.Key}' more than one value.", $"عمود VariantOptions يعطي «{pair.Key}» أكثر من قيمة."));
                 }
 
                 picked.Add(choice);
@@ -1152,8 +1153,8 @@ public static partial class CatalogImportMatcher
             if (target is not null)
             {
                 errors.Add(groups.Count == 0
-                    ? $"Variant option '{value}' was not found."
-                    : $"Variant option '{value}' is in more than one group. Use SelectedOptionPairs (Group=Value).");
+                    ? Say($"Variant option '{value}' was not found.", $"القيمة «{value}» غير موجودة.")
+                    : Say($"Variant option '{value}' is in more than one group. Use SelectedOptionPairs (Group=Value).", $"القيمة «{value}» موجودة في أكثر من مجموعة. استخدم SelectedOptionPairs (Group=Value)."));
                 issues.Add(new("SelectedOptionValues", value, "UnknownVariantOption"));
             }
         }
@@ -1204,7 +1205,7 @@ public static partial class CatalogImportMatcher
     {
         if (value?.Trim().Length > max)
         {
-            errors.Add($"{field} must be {max:N0} characters or fewer.");
+            errors.Add(Say($"{field} must be {max:N0} characters or fewer.", $"يجب ألا يزيد {field} على {max:N0} حرف."));
         }
     }
 
@@ -1212,7 +1213,7 @@ public static partial class CatalogImportMatcher
     {
         if (text is not null)
         {
-            errors.Add($"Operation '{text}' is not one of {string.Join(", ", Enum.GetNames<CatalogImportOperation>())}.");
+            errors.Add(Say($"Operation '{text}' is not one of {string.Join(", ", Enum.GetNames<CatalogImportOperation>())}.", $"العملية «{text}» غير معروفة. المتاح: {string.Join(", ", Enum.GetNames<CatalogImportOperation>())}."));
         }
     }
 
@@ -1220,7 +1221,7 @@ public static partial class CatalogImportMatcher
     {
         foreach (var field in (fields ?? []).Where(f => !known.Contains(f.Trim(), StringComparer.OrdinalIgnoreCase)))
         {
-            errors.Add($"ClearFields: '{field}' can't be cleared here. Use {string.Join(", ", known)}.");
+            errors.Add(Say($"ClearFields: '{field}' can't be cleared here. Use {string.Join(", ", known)}.", $"عمود ClearFields: لا يمكن مسح «{field}» هنا. المتاح: {string.Join(", ", known)}."));
         }
     }
 
@@ -1228,11 +1229,11 @@ public static partial class CatalogImportMatcher
     {
         if (mode == CatalogImportMode.UpdateOnly && !exists)
         {
-            errors.Add($"{what} does not exist, and this import only updates existing records.");
+            errors.Add(Say($"{what} does not exist, and this import only updates existing records.", $"{what}: غير موجود، وهذا الاستيراد يحدّث الموجود فقط."));
         }
         else if (mode == CatalogImportMode.CreateOnly && exists)
         {
-            errors.Add($"{what} already exists, and this import only creates new records.");
+            errors.Add(Say($"{what} already exists, and this import only creates new records.", $"{what}: موجود بالفعل، وهذا الاستيراد ينشئ الجديد فقط."));
         }
     }
 

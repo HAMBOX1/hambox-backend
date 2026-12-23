@@ -197,7 +197,12 @@ public sealed record ParsedCatalogPackage(
 /// </summary>
 public sealed record CatalogImportFieldIssue(string Column, string Value, string IssueType);
 
-public sealed record CatalogImportChange(string Field, string? Before, string? After);
+public sealed record CatalogImportChange(string Field, string? Before, string? After)
+{
+    /// <summary>Stands for the change in the plan's stamp when <see cref="Before"/> and <see cref="After"/> are sentences in the admin's language.</summary>
+    [JsonIgnore]
+    public string? Stamp { get; init; }
+}
 
 public sealed record CatalogImportRowResult(
     int RowNumber,
