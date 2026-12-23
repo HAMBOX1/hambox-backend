@@ -33,7 +33,13 @@ What a customer sees in the filter panel of the store, and which admin setting d
 | Opens expanded | Filter library | Kept and exported, but **the store starts with every filter closed**, as the specification asks |
 
 A value with no products is greyed and cannot be chosen; if it is already chosen it can be taken off.
-Categories with no published product are not listed. There is no admin override for that yet (planned with the navigation).
+Categories with no published product are not listed, unless the admin ticks "Show it to customers even when nothing in it is
+published" on the category (`Category.ShowWhenEmpty`). It is then listed with a count of 0, together with the categories above it.
+An inactive or draft category, or one under it, is never listed, and draft products stay invisible.
+
+A link of the store menu can bring filters with it. The address names them in `f.p` (the API parameter `pinned`): such a filter
+counts and is shown while it has a value, even where the category's own list does not have it or its condition is not met. Once
+cleared it is gone. A filter that is switched off, or limited to other categories, is never pinned.
 
 ## The address
 
