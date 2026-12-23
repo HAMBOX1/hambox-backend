@@ -137,7 +137,7 @@ line of their own unless they failed. Row 0 is a record the import added itself,
 
 ## Language
 
-Whatever the admin reads follows their language; what they type in a sheet (columns, statuses, operations) stays English. Put both
+Whatever the admin reads follows the language of their screen (`Accept-Language`; the saved one only without it); what they type in a sheet (columns, statuses, operations) stays English. Put both
 texts at the call site with `AdminLanguage.Say(english, arabic)`; a refused request's text is in `SharedResources*.resx` under
 `Errors.{code}`. `ImportMessagesTests` fails when either is missing. The job runs in the language of whoever started it. Numbers and
 dates in the plan are always formatted the same way, and a change whose text is a sentence carries a neutral `Stamp`, because the
