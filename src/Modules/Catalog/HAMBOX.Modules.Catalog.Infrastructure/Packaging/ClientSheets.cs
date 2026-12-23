@@ -14,7 +14,15 @@ internal static partial class ClientSheets
 {
     private static readonly char[] ListSeparators = [';', '|', ','];
 
-    public static bool IsCategorySheet(List<Dictionary<string, string>> rows) => rows.Count > 0 && rows[0].ContainsKey("CategoryKey");
+    private static readonly string[] CategoryOnlyHeaders = ["Status", "CategoryType", "ParentCategoryKey", "FilterGroups", "ExcludedFilterGroups", "DescriptionEN", "DescriptionAR", "ClearFields"];
+
+    /// <summary>
+    /// A sheet cut down to a few columns (Slug and Status, say) may have lost its CategoryKey. Any other column the older layout never
+    /// had tells them apart, unless a column only the older one has is there too.
+    /// </summary>
+    public static bool IsCategorySheet(List<Dictionary<string, string>> rows) =>
+        rows.Count > 0 && (rows[0].ContainsKey("CategoryKey")
+            || (!rows[0].ContainsKey("IsActive") && !rows[0].ContainsKey("ParentSlug") && CategoryOnlyHeaders.Any(rows[0].ContainsKey)));
 
     public static bool IsProductSheet(List<Dictionary<string, string>> rows) =>
         rows.Count > 0 && (rows[0].ContainsKey("RecordType") || rows[0].ContainsKey("ParentSKU"));

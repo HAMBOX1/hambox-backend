@@ -308,6 +308,42 @@ public sealed class CatalogCategorySheetTests(CatalogImportHarness harness) : IC
         Assert.Equal((false, 999, $"/uploads/{seed.Tag}.png"), (created.IsActive, created.SortOrder, created.EffectiveImageUrl));
     }
 
+    [Fact]
+    public async Task ASheetWithOnlySlugAndStatus_ChangesTheStatus()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        async Task<(bool, string)> SavedAsync()
+        {
+            await using var db = harness.NewContext();
+            var saved = await db.Categories.AsNoTracking().SingleAsync(c => c.Slug == $"plain-{tag}");
+            return (saved.IsActive, saved.NameEn);
+        }
+
+        (await harness.ImportAsync(
+            CatalogImportHarness.Sheet("Categories", Row(("NameEN", $"Plain {tag}"), ("Slug", $"plain-{tag}"), ("Status", "Active"))),
+            CatalogImportEntityType.Categories)).AssertCompleted();
+        Assert.Equal((true, $"Plain {tag}"), await SavedAsync());
+
+        (await harness.ImportAsync(
+            CatalogImportHarness.Sheet("Categories", Row(("Slug", $"plain-{tag}"), ("Status", "Inactive"))),
+            CatalogImportEntityType.Categories)).AssertCompleted();
+        Assert.Equal((false, $"Plain {tag}"), await SavedAsync());
+    }
+
+    [Fact]
+    public async Task TheOldSixColumnSheet_IsStillRead()
+    {
+        var tag = Guid.NewGuid().ToString("N")[..8];
+
+        (await harness.ImportAsync(
+            CatalogImportHarness.Sheet("Categories", Row(("NameEn", $"Old {tag}"), ("NameAr", "قديم"), ("Slug", $"old-{tag}"), ("ParentSlug", ""), ("IsActive", "true"), ("SortOrder", "4"))),
+            CatalogImportEntityType.Categories)).AssertCompleted();
+
+        await using var db = harness.NewContext();
+        var saved = await db.Categories.AsNoTracking().SingleAsync(c => c.Slug == $"old-{tag}");
+        Assert.Equal((true, 4, "قديم"), (saved.IsActive, saved.SortOrder, saved.NameAr));
+    }
+
     // ---------- Internal categories ----------
 
     private sealed record Internals(string Tag, Guid Suppliers, Guid Types, Guid Codes, Guid OtherCodes, Guid ProductId);
