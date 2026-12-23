@@ -62,6 +62,37 @@ internal sealed class ProductOffers
     public static IQueryable<ProductVariant> OnSale(ICatalogDbContext db) =>
         db.ProductVariants.AsNoTracking().Where(v => v.Status == ProductVariantStatus.Active && v.IsVisible && !v.IsDeleted);
 
+    internal sealed record VariantPrice
+    {
+        public Guid VariantId { get; init; }
+        public Guid ProductId { get; init; }
+        public decimal Price { get; init; }
+    }
+
+    /// <summary>What each variant sells for now: a sale that is running, else its own price, else its product's.</summary>
+    /// <remarks>The product is joined, not taken from an outer query: SQL Server refuses an aggregate that mixes the two.</remarks>
+    public static IQueryable<VariantPrice> Prices(ICatalogDbContext db, IQueryable<ProductVariant> variants)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return variants.Join(db.Products.AsNoTracking(), v => v.ProductId, p => p.Id, (v, p) => new VariantPrice
+        {
+            VariantId = v.Id,
+            ProductId = p.Id,
+            Price = v.SalePrice != null && (v.SaleStartsOn == null || v.SaleStartsOn <= now) && (v.SaleEndsOn == null || now <= v.SaleEndsOn)
+                ? v.SalePrice.Value
+                : v.PriceOverride ?? p.Price,
+        });
+    }
+
+    /// <summary>Sorted by the price a product starts from: its cheapest variant on sale, or its own price when it has none.</summary>
+    public static IOrderedQueryable<Product> ByPrice(ICatalogDbContext db, IQueryable<Product> products, bool descending)
+    {
+        var prices = Prices(db, OnSale(db));
+        return descending
+            ? products.OrderByDescending(p => prices.Where(x => x.ProductId == p.Id).Min(x => (decimal?)x.Price) ?? p.Price)
+            : products.OrderBy(p => prices.Where(x => x.ProductId == p.Id).Min(x => (decimal?)x.Price) ?? p.Price);
+    }
+
     public static async Task<ProductOffers> ResolveAsync(ICatalogDbContext db, OfferFilter filter, CancellationToken cancellationToken)
     {
         var choices = new Dictionary<string, Answering>();
@@ -97,8 +128,7 @@ internal sealed class ProductOffers
         {
             var (min, max) = (filter.MinPrice ?? 0m, filter.MaxPrice);
             choices[Price] = new Answering(
-                (await onSale.Join(db.Products.AsNoTracking(), v => v.ProductId, p => p.Id, (v, p) => new { v.Id, Price = v.PriceOverride ?? p.Price })
-                    .Where(x => x.Price >= min && (max == null || x.Price <= max)).Select(x => x.Id).ToListAsync(cancellationToken)).ToHashSet(),
+                (await Prices(db, onSale).Where(x => x.Price >= min && (max == null || x.Price <= max)).Select(x => x.VariantId).ToListAsync(cancellationToken)).ToHashSet(),
                 (await db.Products.AsNoTracking().Where(p => p.Price >= min && (max == null || p.Price <= max)).Select(p => p.Id)
                     .ToListAsync(cancellationToken)).ToHashSet());
         }

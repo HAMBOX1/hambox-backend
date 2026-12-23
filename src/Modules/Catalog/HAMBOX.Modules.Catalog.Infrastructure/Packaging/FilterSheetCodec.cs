@@ -47,16 +47,18 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
             var firstRow = used.FirstRow().RowNumber();
             var header = Enumerable.Range(1, columns).Select(c => worksheet.Cell(firstRow, c).GetString().Trim()).ToList();
             var rows = new List<IReadOnlyList<string>>();
+            var numbers = new List<int>();
             for (var r = firstRow + 1; r <= used.LastRow().RowNumber(); r++)
             {
                 var cells = Enumerable.Range(1, columns).Select(c => worksheet.Cell(r, c).GetString().Trim()).ToList();
                 if (cells.Any(c => c.Length > 0))
                 {
                     rows.Add(cells);
+                    numbers.Add(r);
                 }
             }
 
-            return new FilterSheet(header, rows);
+            return new FilterSheet(header, rows, numbers);
         }
         catch (Exception ex) when (ex is not InvalidDataException)
         {
@@ -76,11 +78,11 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
 
         CheckSize(records.Count, records[0].Count);
         var header = records[0].Select(c => c.Trim()).ToList();
-        var rows = records.Skip(1)
-            .Where(r => r.Any(c => c.Trim().Length > 0))
-            .Select(r => (IReadOnlyList<string>)Enumerable.Range(0, header.Count).Select(i => i < r.Count ? Unescape(r[i].Trim()) : string.Empty).ToList())
+        var filled = records.Select((Cells, Index) => (Cells, Number: Index + 1)).Skip(1).Where(r => r.Cells.Any(c => c.Trim().Length > 0)).ToList();
+        var rows = filled
+            .Select(r => (IReadOnlyList<string>)Enumerable.Range(0, header.Count).Select(i => i < r.Cells.Count ? Unescape(r.Cells[i].Trim()) : string.Empty).ToList())
             .ToList();
-        return new FilterSheet(header, rows);
+        return new FilterSheet(header, rows, filled.Select(r => r.Number).ToList());
     }
 
     /// <summary>A sheet that is too big is refused: reading a part of it would pass for the whole.</summary>

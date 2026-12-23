@@ -92,7 +92,7 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
         var badRows = new HashSet<int>();
         for (var r = 0; r < sheet.Rows.Count; r++)
         {
-            var number = r + 2;
+            var number = sheet.NumberOf(r);
             void Refuse(string message)
             {
                 errors.Add(new FilterImportIssue(number, message));
@@ -232,7 +232,7 @@ internal sealed class ImportProductFiltersCommandHandler(ICatalogDbContext db, I
             log is not null, log?.Id)
         {
             VariantsToChange = planned.Where(p => p.Variant is not null).Select(p => p.Variant!.Id).Distinct().Count(),
-            UnchangedRows = Enumerable.Range(2, sheet.Rows.Count).Count(n => !changedRows.Contains(n) && !badRows.Contains(n)),
+            UnchangedRows = Enumerable.Range(0, sheet.Rows.Count).Select(sheet.NumberOf).Count(n => !changedRows.Contains(n) && !badRows.Contains(n)),
             TotalChanges = planned.Count,
             Fingerprint = fingerprint,
         });

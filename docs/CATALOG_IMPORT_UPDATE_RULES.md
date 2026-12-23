@@ -15,6 +15,8 @@ They require the `20261129120000_ProductParentSkuAndSortOrder` migration.
   Duplicate parent SKUs in one file are invalid.
 - A variant row may name a parent of the same file (in any row order) or any existing product. When it updates an existing
   variant, `ParentSKU` may be blank: the variant stays where it is.
+- `VariantGroups` on a product that exists also sets the order of the groups it lists; groups it leaves out stay where they are,
+  and a group's own name, Arabic name and rules are not touched.
 - A SKU or category slug that belongs to a deleted record is reported (`DeletedSku` / `DeletedSlug`), never renamed or reused.
 - Renaming a parent (or a variant) is an update, not a move. Reparenting requires a different `ParentSKU` or an
   explicit `Move`.

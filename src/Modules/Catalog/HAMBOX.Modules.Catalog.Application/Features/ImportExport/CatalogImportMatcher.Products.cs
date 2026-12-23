@@ -332,6 +332,8 @@ public static partial class CatalogImportMatcher
             groupRows.Add(new(row, StatusOf(match is not null, changes), match?.Id, [], [], changes));
         }
 
+        OrderAsListed(groupRows, existingGroups.ToDictionary(g => g.Id), ProductKey);
+
         var validGroups = groupRows.Where(g => g.Status != CatalogImportRowStatus.Invalid)
             .Select(g => (ProductKey(g.Row.ProductImportKey)!, Fold(g.Row.Key)))
             .Concat(knownGroups)
@@ -1173,6 +1175,52 @@ public static partial class CatalogImportMatcher
 
     private static string OptionsText(IEnumerable<(string Group, string Value)> pairs) =>
         string.Join("; ", pairs.Select(p => $"{p.Group}={p.Value}".ToLowerInvariant()).Order(StringComparer.Ordinal));
+
+    /// <summary>
+    /// The client's sheet has no order column for option groups: their order is the one <c>VariantGroups</c> lists them in. The groups
+    /// it names trade places among themselves, so a list that leaves some out moves none of those, and an order that already agrees changes nothing.
+    /// </summary>
+    private static void OrderAsListed(
+        List<CatalogImportPlanRow<ParsedOptionGroupRow>> plan, Dictionary<Guid, ExistingGroup> groups, Func<string?, string?> productKey)
+    {
+        var listed = plan
+            .Select((Row, Index) => (Row, Index))
+            .Where(x => x.Row.Status is CatalogImportRowStatus.Updated or CatalogImportRowStatus.Duplicate
+                && (x.Row.Row.IsDerived || x.Row.Row.SortOrder is null)
+                && x.Row.ExistingId is { } id && groups.TryGetValue(id, out var group) && group.ParentOptionId is null)
+            .Select(x => (x.Row, x.Index, Group: groups[x.Row.ExistingId!.Value]))
+            .GroupBy(x => productKey(x.Row.Row.ProductImportKey));
+        foreach (var product in listed.Select(p => p.ToList()))
+        {
+            if (product.Zip(product.Skip(1)).All(pair => pair.First.Group.SortOrder <= pair.Second.Group.SortOrder))
+            {
+                continue;
+            }
+
+            var next = int.MinValue;
+            foreach (var (item, place) in product.Zip(product.Select(x => x.Group.SortOrder).Order()))
+            {
+                next = next == int.MinValue ? place : Math.Max(next + 1, place);
+                if (item.Group.SortOrder == next)
+                {
+                    continue;
+                }
+
+                var row = item.Row.Row;
+                var changes = (item.Row.Changes ?? []).ToList();
+                Changed(changes, "SortOrder", item.Group.SortOrder.ToString(), next.ToString());
+                plan[item.Index] = item.Row with
+                {
+                    // A name typed in VariantGroups only points at the group; it is not a new name for it.
+                    Row = row.IsDerived
+                        ? row with { DisplayName = item.Group.DisplayName, DisplayNameAr = item.Group.DisplayNameAr, IsRequired = item.Group.IsRequired, SortOrder = next }
+                        : row with { SortOrder = next },
+                    Status = CatalogImportRowStatus.Updated,
+                    Changes = changes,
+                };
+            }
+        }
+    }
 
     private static CatalogImportRowStatus StatusOf(bool exists, IReadOnlyCollection<CatalogImportChange> changes) =>
         !exists ? CatalogImportRowStatus.New : changes.Count > 0 ? CatalogImportRowStatus.Updated : CatalogImportRowStatus.Duplicate;

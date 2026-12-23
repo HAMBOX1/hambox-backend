@@ -635,6 +635,47 @@ public sealed class CatalogImportExecutionTests(CatalogImportHarness harness, Xu
     }
 
     [Fact]
+    public async Task ListingTheVariantGroupsInAnotherOrder_ReordersThem_AndChangesNothingElse()
+    {
+        var seed = await SeedAsync();
+        var sku = $"O-{seed.Tag}";
+        (await harness.ImportAsync(CatalogImportHarness.ProductSheet(
+            Row(("SKU", sku), ("NameEN", $"Order {seed.Tag}"), ("RecordType", "Parent"), ("VariantGroups", "Region, Duration"), ("PrimaryCategory", seed.CategorySlug)),
+            Row(("SKU", $"{sku}-1"), ("RecordType", "Variant"), ("ParentSKU", sku), ("VariantOptions", "Region=India; Duration=1 Month"))))).AssertCompleted();
+
+        async Task<List<(Guid Id, string Key, string Name, bool Required)>> GroupsAsync()
+        {
+            await using var db = harness.NewContext();
+            var product = (await db.Products.SingleAsync(p => p.ParentSku == sku)).Id;
+            return (await db.ProductOptionGroups.Where(g => g.ProductId == product).OrderBy(g => g.SortOrder).ToListAsync())
+                .Select(g => (g.Id, g.Key, g.DisplayName, g.IsRequired)).ToList();
+        }
+
+        await using (var db = harness.NewContext())
+        {
+            var region = await db.ProductOptionGroups.SingleAsync(g => g.Key == "region" && db.Products.Any(p => p.Id == g.ProductId && p.ParentSku == sku));
+            region.Update("Country of the code", region.SortOrder, false, null, "بلد الكود");
+            await db.SaveChangesAsync();
+        }
+
+        var before = await GroupsAsync();
+        Assert.Equal(["region", "duration"], before.Select(g => g.Key));
+        var sheet = CatalogImportHarness.ProductSheet(Row(("SKU", sku), ("RecordType", "Parent"), ("VariantGroups", "Duration, Region")));
+        (await harness.ImportAsync(sheet)).AssertCompleted();
+
+        Assert.Equal([before[1], before[0]], await GroupsAsync());
+
+        var again = await harness.ImportAsync(sheet);
+        again.AssertCompleted();
+        Assert.Equal((0, 0), (again.Summary!.CreatedCount, again.Summary.UpdatedCount));
+
+        // Naming only some of the groups says nothing about the others.
+        var one = await harness.ImportAsync(CatalogImportHarness.ProductSheet(Row(("SKU", sku), ("RecordType", "Parent"), ("VariantGroups", "Region"))));
+        one.AssertCompleted();
+        Assert.Equal(0, one.Summary!.UpdatedCount);
+    }
+
+    [Fact]
     public async Task AConditionalGroup_IsCreatedUnderItsOption_AndSurvivesARoundTrip()
     {
         var seed = await SeedAsync();

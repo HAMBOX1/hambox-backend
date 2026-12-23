@@ -118,8 +118,7 @@ internal static class StorefrontFilterPanel
         var products = context.InView();
         var offers = context.Offers.AtAnyPrice();
 
-        // A variant sells at its own price, else the product's.
-        var prices = offers.Variants().Join(products, v => v.ProductId, p => p.Id, (v, p) => v.PriceOverride ?? p.Price);
+        var prices = ProductOffers.Prices(db, offers.Variants()).Join(products, x => x.ProductId, p => p.Id, (x, p) => x.Price);
         var found = new List<decimal?>
         {
             await prices.MinAsync(x => (decimal?)x, cancellationToken),
