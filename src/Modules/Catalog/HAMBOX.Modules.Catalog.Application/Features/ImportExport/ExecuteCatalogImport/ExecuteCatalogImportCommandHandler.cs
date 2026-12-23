@@ -1,3 +1,4 @@
+using System.Globalization;
 using HAMBOX.Application.Abstractions;
 using HAMBOX.Application.BackgroundJobs;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
@@ -47,7 +48,8 @@ internal sealed class ExecuteCatalogImportCommandHandler(
             job.Id, request.Strategy, request.Options, protectedPassword,
             request.SkuStrategy, request.Corrections, request.RowOverrides,
             request.AllowPartial, request.Mode, request.ExpectedFingerprint,
-            permissions.Has(CatalogPermissions.ViewCosts));
+            permissions.Has(CatalogPermissions.ViewCosts),
+            CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
 
         var backgroundJobId = await jobScheduler.EnqueueAsync(
             CatalogJobTypes.ImportPackage,

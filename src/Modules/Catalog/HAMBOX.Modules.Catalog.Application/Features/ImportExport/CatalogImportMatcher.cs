@@ -4,6 +4,7 @@ using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
 using Microsoft.EntityFrameworkCore;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -103,8 +104,8 @@ public static partial class CatalogImportMatcher
         var categoryNames = existingCategories.ToLookup(c => c.NameEn, StringComparer.OrdinalIgnoreCase);
         string? CategoryProblem(string value) =>
             CategoryExists(value) ? null
-            : categoryNames[value].Skip(1).Any() ? $"Category '{value}' is the name of more than one category. Use its slug or its full path (Parent > {value})."
-            : $"Category '{value}' was not found.";
+            : categoryNames[value].Skip(1).Any() ? Say($"Category '{value}' is the name of more than one category. Use its slug or its full path (Parent > {value}).", $"«{value}» اسم لأكثر من فئة. استخدم الـ slug أو المسار الكامل (Parent > {value}).")
+            : Say($"Category '{value}' was not found.", $"الفئة «{value}» غير موجودة.");
 
         // Where each category ends up hanging, to refuse a loop before it is saved.
         var parentAfter = existingCategories.ToDictionary(
@@ -147,13 +148,13 @@ public static partial class CatalogImportMatcher
             var fieldIssues = new List<CatalogImportFieldIssue>();
             if (string.IsNullOrWhiteSpace(row.Slug))
             {
-                errors.Add("Slug is required.");
+                errors.Add(Say("Slug is required.", "الـ slug مطلوب."));
             }
 
             var known = !string.IsNullOrWhiteSpace(row.Slug) && existingCategoryBySlug.ContainsKey(row.Slug);
             if (string.IsNullOrWhiteSpace(row.NameEn) && !known)
             {
-                errors.Add("NameEn is required.");
+                errors.Add(Say("NameEn is required.", "الاسم الإنجليزي (NameEN) مطلوب."));
             }
 
             if (row.ParseError is not null)
@@ -167,29 +168,29 @@ public static partial class CatalogImportMatcher
             TooLong(errors, "DescriptionAR", row.DescriptionAr, CategoryDescriptionArMaxLength);
             if (!string.IsNullOrWhiteSpace(row.Slug) && !slugsInFile.Add(row.Slug))
             {
-                errors.Add($"Slug '{row.Slug}' appears more than once in the file.");
+                errors.Add(Say($"Slug '{row.Slug}' appears more than once in the file.", $"الـ slug «{row.Slug}» مكرر في الملف."));
             }
 
             if (!known && deletedCategorySlugs.Contains(row.Slug))
             {
-                errors.Add($"Slug '{row.Slug}' belongs to a deleted category. Restore that category, or use another slug.");
+                errors.Add(Say($"Slug '{row.Slug}' belongs to a deleted category. Restore that category, or use another slug.", $"الـ slug «{row.Slug}» لفئة محذوفة. استعد الفئة، أو استخدم slug آخر."));
                 fieldIssues.Add(new("Slug", row.Slug, "DeletedSlug"));
             }
 
-            ModeProblem(errors, mode, known, $"Category '{row.Slug}'");
+            ModeProblem(errors, mode, known, Say($"Category '{row.Slug}'", $"الفئة «{row.Slug}»"));
             if (!string.IsNullOrWhiteSpace(row.Status) && !CategoryStatuses.Contains(row.Status))
             {
-                errors.Add("Status must be Draft, Active or Inactive.");
+                errors.Add(Say("Status must be Draft, Active or Inactive.", "يجب أن تكون الحالة Draft أو Active أو Inactive."));
             }
 
             if (!string.IsNullOrWhiteSpace(row.ParentSlug) && !CategoryExists(row.ParentSlug))
             {
-                errors.Add($"Parent category '{row.ParentSlug}' was not found.");
+                errors.Add(Say($"Parent category '{row.ParentSlug}' was not found.", $"الفئة الأم «{row.ParentSlug}» غير موجودة."));
                 fieldIssues.Add(new("ParentSlug", row.ParentSlug, "UnknownCategory"));
             }
             else if (!string.IsNullOrWhiteSpace(row.Slug) && IsInLoop(row.Slug))
             {
-                errors.Add($"Parent category '{row.ParentSlug}' is under '{row.Slug}' itself, which would make a loop.");
+                errors.Add(Say($"Parent category '{row.ParentSlug}' is under '{row.Slug}' itself, which would make a loop.", $"الفئة الأم «{row.ParentSlug}» موجودة تحت «{row.Slug}» نفسها، وهذا غير ممكن."));
             }
 
             if (errors.Count > 0)
@@ -274,23 +275,23 @@ public static partial class CatalogImportMatcher
             var fieldIssues = new List<CatalogImportFieldIssue>();
             if (string.IsNullOrWhiteSpace(row.Code))
             {
-                errors.Add("Code is required.");
+                errors.Add(Say("Code is required.", "الكود مطلوب."));
             }
 
             if (!section.VariantSkus.Contains(row.VariantSku))
             {
-                errors.Add($"Variant '{row.VariantSku}' was not found.");
+                errors.Add(Say($"Variant '{row.VariantSku}' was not found.", $"الخيار «{row.VariantSku}» غير موجود."));
                 fieldIssues.Add(new("VariantSku", row.VariantSku, "UnknownVariant"));
             }
 
             if (row.Currency.Length != 3)
             {
-                errors.Add("Currency must be a 3-letter code.");
+                errors.Add(Say("Currency must be a 3-letter code.", "يجب أن تكون العملة رمزًا من 3 أحرف."));
             }
 
             if (row.PurchaseCost is < 0)
             {
-                errors.Add("PurchaseCost must not be negative.");
+                errors.Add(Say("PurchaseCost must not be negative.", "لا يمكن أن يكون PurchaseCost سالبًا."));
             }
 
             if (errors.Count > 0)
@@ -315,7 +316,7 @@ public static partial class CatalogImportMatcher
                 ? new CatalogImportPlanRow<ParsedSupplierMappingRow>(row, CatalogImportRowStatus.New, null, [], [])
                 : new CatalogImportPlanRow<ParsedSupplierMappingRow>(
                     row, CatalogImportRowStatus.Invalid, null,
-                    [$"Product '{row.ProductImportKey}' was not found."],
+                    [Say($"Product '{row.ProductImportKey}' was not found.", $"المنتج «{row.ProductImportKey}» غير موجود.")],
                     [new CatalogImportFieldIssue("ProductImportKey", row.ProductImportKey, "UnknownProduct")]))
             .ToList();
 
@@ -326,18 +327,7 @@ public static partial class CatalogImportMatcher
     public static CatalogImportValidationReport ToReport(
         Guid uploadId, Domain.Enums.CatalogPackageFormat format, CatalogImportEntityType entityType, CatalogImportPlan plan)
     {
-        var rows = new List<CatalogImportRowResult>();
-        rows.AddRange(plan.Categories.Select(r => ToRowResult(r.Row.RowNumber, "Category", r.Row.Slug, r)));
-        rows.AddRange(plan.Collections.Select(r => ToRowResult(r.Row.RowNumber, "Collection", r.Row.Name, r)));
-        rows.AddRange(plan.Products.Select(r => ToRowResult(r.Row.RowNumber, "Product", string.IsNullOrWhiteSpace(r.Row.NameEn) ? r.Row.ParentSku ?? string.Empty : r.Row.NameEn, r)));
-        rows.AddRange(plan.OptionGroups.Select(r => ToRowResult(r.Row.RowNumber, "VariantGroup", r.Row.Key, r)));
-        rows.AddRange(plan.Options.Select(r => ToRowResult(r.Row.RowNumber, "VariantOption", r.Row.Value, r)));
-        rows.AddRange(plan.Variants.Select(r => ToRowResult(r.Row.RowNumber, "Variant", r.Row.Sku ?? "(auto)", r)));
-        rows.AddRange(plan.Codes.Select(r => ToRowResult(r.Row.RowNumber, "Code", MaskCode(r.Row.Code), r)));
-        rows.AddRange(plan.SupplierMappings.Select((r, i) => ToRowResult(i + 1, "SupplierMapping", r.Row.ExternalProductId, r)));
-        rows.AddRange((plan.Prices ?? []).Select((r, i) => ToRowResult(r.Row.RowNumber, "Price", r.Row.Sku, r)));
-        rows.AddRange((plan.FilterLists ?? FilterListPlan.Empty).Rows.Select(r => ToRowResult(r.Row.RowNumber, "FilterList", r.Row.Label, r)));
-
+        var rows = Lines(plan).Select(l => l.Result).ToList();
         var report = new CatalogImportValidationReport(
             uploadId,
             format,
@@ -353,6 +343,28 @@ public static partial class CatalogImportMatcher
             rows.Count(r => r.Status == CatalogImportRowStatus.Skip),
             RemovedCount: rows.Count(r => r.Status == CatalogImportRowStatus.Removed));
         return report with { Fingerprint = CatalogImportPlanner.Fingerprint(report) };
+    }
+
+    /// <summary>
+    /// Every row of the plan with its line in the report. <c>Derived</c> rows are option groups and values the parser read out of a
+    /// product's or variant's own row, so they are not rows the admin wrote.
+    /// </summary>
+    public static IEnumerable<(object PlanRow, CatalogImportRowResult Result, bool Derived)> Lines(CatalogImportPlan plan)
+    {
+        IEnumerable<(object, CatalogImportRowResult, bool)> Of<TRow>(
+            string entityType, IReadOnlyList<CatalogImportPlanRow<TRow>> rows, Func<TRow, int, int> number, Func<TRow, string> label, Func<TRow, bool>? derived = null) =>
+            rows.Select((r, i) => ((object)r, ToRowResult(number(r.Row, i), entityType, label(r.Row), r), derived?.Invoke(r.Row) == true));
+
+        return Of("Category", plan.Categories, (r, _) => r.RowNumber, r => r.Slug)
+            .Concat(Of("Collection", plan.Collections, (r, _) => r.RowNumber, r => r.Name))
+            .Concat(Of("Product", plan.Products, (r, _) => r.RowNumber, r => string.IsNullOrWhiteSpace(r.NameEn) ? r.ParentSku ?? string.Empty : r.NameEn))
+            .Concat(Of("VariantGroup", plan.OptionGroups, (r, _) => r.RowNumber, r => r.Key, r => r.IsDerived))
+            .Concat(Of("VariantOption", plan.Options, (r, _) => r.RowNumber, r => r.Value, r => r.IsDerived))
+            .Concat(Of("Variant", plan.Variants, (r, _) => r.RowNumber, r => r.Sku ?? "(auto)"))
+            .Concat(Of("Code", plan.Codes, (r, _) => r.RowNumber, r => MaskCode(r.Code)))
+            .Concat(Of("SupplierMapping", plan.SupplierMappings, (_, i) => i + 1, r => r.ExternalProductId))
+            .Concat(Of("Price", plan.Prices ?? [], (r, _) => r.RowNumber, r => r.Sku))
+            .Concat(Of("FilterList", (plan.FilterLists ?? FilterListPlan.Empty).Rows, (r, _) => r.RowNumber, r => r.Label));
     }
 
     private static CatalogImportRowResult ToRowResult<TRow>(int rowNumber, string entityType, string label, CatalogImportPlanRow<TRow> planRow) =>

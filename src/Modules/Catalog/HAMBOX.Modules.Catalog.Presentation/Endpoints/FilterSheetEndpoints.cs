@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Presentation.Endpoints;
 
@@ -85,12 +86,12 @@ internal static class FilterSheetEndpoints
     {
         if (file is null || file.Length <= 0)
         {
-            return Problem("A file is required.");
+            return Problem(Say("A file is required.", "اختر ملفًا."));
         }
 
         if (file.Length > MaxUploadBytes)
         {
-            return Problem("The file is too large (the limit is 20 MB).");
+            return Problem(Say("The file is too large (the limit is 20 MB).", "الملف أكبر من المسموح (الحد الأقصى 20 ميجابايت)."));
         }
 
         await using var buffer = new MemoryStream();
@@ -115,7 +116,7 @@ internal static class FilterSheetEndpoints
     {
         if (!result.IsSuccess)
         {
-            return Problem(result.Error.Description);
+            return new ErrorProblem(result.Error);
         }
 
         var csv = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase);
@@ -129,8 +130,8 @@ internal static class FilterSheetEndpoints
         TypedResults.BadRequest(new ProblemDetails { Title = "Bad Request", Detail = detail, Status = StatusCodes.Status400BadRequest });
 
     private static IResult Map(Result result) =>
-        result.IsSuccess ? TypedResults.Ok() : Problem(result.Error.Description);
+        result.IsSuccess ? TypedResults.Ok() : new ErrorProblem(result.Error);
 
     private static IResult Map<T>(Result<T> result) =>
-        result.IsSuccess ? TypedResults.Ok(result.Value) : Problem(result.Error.Description);
+        result.IsSuccess ? TypedResults.Ok(result.Value) : new ErrorProblem(result.Error);
 }

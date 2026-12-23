@@ -108,4 +108,52 @@
   <data name="Errors.Identity_BlockedIpAlreadyExists" xml:space="preserve">
     <value>عنوان IP أو النطاق هذا محظور بالفعل.</value>
   </data>
+  <data name="Errors.ImportExport_PackageJobNotFound" xml:space="preserve">
+    <value>لم يتم العثور على مهمة الاستيراد أو التصدير.</value>
+  </data>
+  <data name="Errors.ImportExport_PackageNotUploaded" xml:space="preserve">
+    <value>ارفع ملفًا قبل الفحص أو التنفيذ.</value>
+  </data>
+  <data name="Errors.ImportExport_PackageAlreadyExecuted" xml:space="preserve">
+    <value>تم تنفيذ هذا الاستيراد بالفعل.</value>
+  </data>
+  <data name="Errors.ImportExport_UnsupportedFormat" xml:space="preserve">
+    <value>الملفات المقبولة هي ‎.hambox و‎.xlsx و‎.xlsm و‎.csv فقط.</value>
+  </data>
+  <data name="Errors.ImportExport_PasswordRequired" xml:space="preserve">
+    <value>هذا الملف محمي بكلمة مرور. اكتبها للمتابعة.</value>
+  </data>
+  <data name="Errors.ImportExport_InvalidPassword" xml:space="preserve">
+    <value>كلمة مرور الملف غير صحيحة أو الملف تالف.</value>
+  </data>
+  <data name="Errors.ImportExport_ParsingFailed" xml:space="preserve">
+    <value>تعذّرت قراءة الملف. تأكد أنه مطابق للقالب المطلوب.</value>
+  </data>
+  <data name="Errors.ImportExport_ExportScopeEmpty" xml:space="preserve">
+    <value>اختر منتجًا واحدًا على الأقل أو فلترًا أو الكتالوج كله للتصدير.</value>
+  </data>
+  <data name="Errors.ImportExport_ExportSheetNotSupported" xml:space="preserve">
+    <value>هذا النوع من البيانات ليس له شيت خاص للتصدير.</value>
+  </data>
+  <data name="Errors.Catalog_ExportCodesNotPermitted" xml:space="preserve">
+    <value>تصدير الأكواد الرقمية يحتاج صلاحية إظهار أكواد المخزون.</value>
+  </data>
+  <data name="Errors.Catalog_ExportCostsNotPermitted" xml:space="preserve">
+    <value>تصدير أسعار شراء الموردين يحتاج صلاحية رؤية التكلفة.</value>
+  </data>
+  <data name="Errors.Catalog_FilterListsNotPermitted" xml:space="preserve">
+    <value>استيراد قوائم الفلاتر يحتاج صلاحية تعديل الفئات.</value>
+  </data>
+  <data name="Errors.Filters_ImportNotFound" xml:space="preserve">
+    <value>لم يتم العثور على هذا الاستيراد.</value>
+  </data>
+  <data name="Errors.Filters_ImportAlreadyUndone" xml:space="preserve">
+    <value>تم التراجع عن هذا الاستيراد من قبل.</value>
+  </data>
+  <data name="Errors.Filters_ImportCannotUndo" xml:space="preserve">
+    <value>يتم التراجع عن استيراد مكتبة الفلاتر من سجل التعديلات.</value>
+  </data>
+  <data name="Errors.Filters_TooManyRows" xml:space="preserve">
+    <value>هذا أكثر مما يتسع له شيت واحد. صدّر فئة واحدة في كل مرة.</value>
+  </data>
 </root>

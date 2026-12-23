@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs;
 
@@ -10,13 +11,13 @@ internal sealed class CatalogImportBlockedException(string message) : Exception(
 /// <summary>Turns what the database refused into something an admin can act on. The exception itself stays in the server log.</summary>
 internal static partial class CatalogImportFailure
 {
-    private const string NothingSaved = "Nothing was imported.";
+    private static string NothingSaved => Say("Nothing was imported.", "لم يتم استيراد أي شيء.");
 
     public static string Describe(Exception exception)
     {
         if (exception is DbUpdateConcurrencyException)
         {
-            return $"Someone changed one of these records while the import was running. {NothingSaved} Check the file again and retry.";
+            return Say($"Someone changed one of these records while the import was running. {NothingSaved} Check the file again and retry.", $"عدّل شخص آخر أحد هذه السجلات أثناء الاستيراد. {NothingSaved} افحص الملف مرة أخرى وأعد المحاولة.");
         }
 
         if (exception is not DbUpdateException update)
@@ -29,13 +30,13 @@ internal static partial class CatalogImportFailure
         return update.InnerException is SqlException sql
             ? sql.Number switch
             {
-                2601 or 2627 => $"The database already has a record with the same unique value{DuplicateValue(sql.Message)}{where}. {NothingSaved}",
-                2628 or 8152 => $"A text in the file is too long for its field{TruncatedColumn(sql.Message)}{where}. {NothingSaved}",
-                8115 or 220 => $"A number in the file is too large for its field{where}. {NothingSaved}",
-                547 => $"A row refers to a record that does not exist or is still in use{where}. {NothingSaved}",
-                _ => $"The database refused the change{where}, error {sql.Number}. {NothingSaved}",
+                2601 or 2627 => Say($"The database already has a record with the same unique value{DuplicateValue(sql.Message)}{where}. {NothingSaved}", $"يوجد سجل بنفس القيمة التي لا تتكرر{DuplicateValue(sql.Message)}{where}. {NothingSaved}"),
+                2628 or 8152 => Say($"A text in the file is too long for its field{TruncatedColumn(sql.Message)}{where}. {NothingSaved}", $"يوجد نص في الملف أطول من المسموح في حقله{TruncatedColumn(sql.Message)}{where}. {NothingSaved}"),
+                8115 or 220 => Say($"A number in the file is too large for its field{where}. {NothingSaved}", $"يوجد رقم في الملف أكبر من المسموح في حقله{where}. {NothingSaved}"),
+                547 => Say($"A row refers to a record that does not exist or is still in use{where}. {NothingSaved}", $"يشير أحد الصفوف إلى سجل غير موجود أو ما زال مستخدمًا{where}. {NothingSaved}"),
+                _ => Say($"The database refused the change{where}, error {sql.Number}. {NothingSaved}", $"رفضت قاعدة البيانات التغيير{where}، خطأ رقم {sql.Number}. {NothingSaved}"),
             }
-            : $"The database refused the change{where}. {NothingSaved}";
+            : Say($"The database refused the change{where}. {NothingSaved}", $"رفضت قاعدة البيانات التغيير{where}. {NothingSaved}");
     }
 
     private static string DuplicateValue(string message) =>

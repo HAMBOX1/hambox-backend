@@ -1,10 +1,15 @@
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
-public sealed record CatalogPriceApplyResult(int Updated, int Skipped, IReadOnlyList<string> Errors);
+public sealed record CatalogPriceApplyResult(int Updated, int Skipped, IReadOnlyList<string> Errors)
+{
+    /// <summary>The product of each row that found its variant.</summary>
+    public IReadOnlyDictionary<object, Guid> Products { get; init; } = new Dictionary<object, Guid>();
+}
 
 /// <summary>
 /// Saves the prices a Pricing sheet's plan settled (see <see cref="CatalogImportMatcher"/>): already in US dollars, already
@@ -16,8 +21,9 @@ public static class CatalogPriceApplier
         ICatalogDbContext db, IReadOnlyList<CatalogImportPlanRow<ParsedPriceRow>> prices, CancellationToken cancellationToken)
     {
         var errors = prices.Where(p => p.Status == CatalogImportRowStatus.Invalid)
-            .Select(p => $"Price for '{p.Row.Sku}': {string.Join(' ', p.Errors)}").ToList();
+            .Select(p => Say($"Price for '{p.Row.Sku}': {string.Join(' ', p.Errors)}", $"سعر «{p.Row.Sku}»: {string.Join(' ', p.Errors)}")).ToList();
         var updated = 0;
+        var products = new Dictionary<object, Guid>(ReferenceEqualityComparer.Instance);
         foreach (var chunk in prices.Where(p => p.Status == CatalogImportRowStatus.Updated).Chunk(1000))
         {
             var skus = chunk.Select(p => p.Row.Sku).ToList();
@@ -27,7 +33,7 @@ public static class CatalogPriceApplier
             {
                 if (!variants.TryGetValue(planRow.Row.Sku, out var variant))
                 {
-                    errors.Add($"Price for '{planRow.Row.Sku}': the variant was not found.");
+                    errors.Add(Say($"Price for '{planRow.Row.Sku}': the variant was not found.", $"سعر «{planRow.Row.Sku}»: الخيار غير موجود."));
                     continue;
                 }
 
@@ -48,10 +54,11 @@ public static class CatalogPriceApplier
 
                 variant.SetSale(sale, start, end);
                 updated++;
+                products[planRow] = variant.ProductId;
             }
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        return new CatalogPriceApplyResult(updated, prices.Count(p => p.Status == CatalogImportRowStatus.Duplicate), errors);
+        return new CatalogPriceApplyResult(updated, prices.Count(p => p.Status == CatalogImportRowStatus.Duplicate), errors) { Products = products };
     }
 }

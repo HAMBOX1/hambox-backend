@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Presentation.Endpoints;
 
@@ -55,7 +56,7 @@ internal static class CatalogImportExportEndpoints
             var result = await sender.Send(new GetImportTemplateQuery(entityType));
             return result.IsSuccess
                 ? Results.File(result.Value.Content, result.Value.ContentType, result.Value.FileName)
-                : Results.BadRequest(Problem(result));
+                : new ErrorProblem(result.Error);
         })
         .WithName("GetCatalogImportTemplate")
         .RequirePermission(PermissionConstants.Catalog.Products.Import);
@@ -70,14 +71,14 @@ internal static class CatalogImportExportEndpoints
                 return Results.BadRequest(new ProblemDetails
                 {
                     Title = "Bad Request",
-                    Detail = "A file is required.",
+                    Detail = Say("A file is required.", "اختر ملفًا."),
                     Status = StatusCodes.Status400BadRequest,
                 });
             }
 
             await using var stream = file.OpenReadStream();
             var result = await sender.Send(new UploadCatalogImportCommand(stream, file.FileName, file.ContentType, file.Length, entityType));
-            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(Problem(result));
+            return result.IsSuccess ? Results.Ok(result.Value) : new ErrorProblem(result.Error);
         })
         .WithName("UploadCatalogImport")
         .RequirePermission(PermissionConstants.Catalog.Products.Import)
@@ -129,6 +130,15 @@ internal static class CatalogImportExportEndpoints
             .WithName("GetCatalogPackageJob")
             .RequirePermission(PermissionConstants.Catalog.Products.View);
 
+        group.MapGet("/import-export/jobs/{jobId:guid}/rows", async (
+            Guid jobId,
+            [FromQuery] CatalogImportOutcome? outcome,
+            [FromQuery] int page,
+            [FromQuery] int pageSize,
+            ISender sender) => await Send(sender, new GetCatalogImportRowsQuery(jobId, outcome, page, pageSize)))
+            .WithName("GetCatalogImportRows")
+            .RequirePermission(PermissionConstants.Catalog.Products.View);
+
         group.MapGet("/import-export/jobs/{jobId:guid}/download", async (
             Guid jobId,
             ISender sender) =>
@@ -136,7 +146,7 @@ internal static class CatalogImportExportEndpoints
             var result = await sender.Send(new GetCatalogPackageDownloadQuery(jobId));
             return result.IsSuccess
                 ? Results.File(result.Value.Content, result.Value.ContentType, result.Value.FileName)
-                : Results.BadRequest(Problem(result));
+                : new ErrorProblem(result.Error);
         })
         .WithName("DownloadCatalogPackage")
         .RequirePermission(PermissionConstants.Catalog.Products.View);
@@ -145,16 +155,8 @@ internal static class CatalogImportExportEndpoints
     private static async Task<IResult> Send<T>(ISender sender, IRequest<Result<T>> request)
     {
         var result = await sender.Send(request);
-        return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(Problem(result));
+        return result.IsSuccess ? Results.Ok(result.Value) : new ErrorProblem(result.Error);
     }
-
-    private static ProblemDetails Problem(Result result) => new()
-    {
-        Title = "Bad Request",
-        Detail = result.Error.Description,
-        Type = result.Error.Code,
-        Status = StatusCodes.Status400BadRequest,
-    };
 }
 
 internal sealed record ExportCatalogRequest(

@@ -4,6 +4,7 @@ using HAMBOX.Modules.Catalog.Application.Features.Categories.CategoryFilters;
 using HAMBOX.Modules.Catalog.Domain.Categories;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -140,11 +141,11 @@ internal sealed class FilterListPlanner
             line.Errors.AddRange(line.Row.ParseErrors ?? []);
             if (string.IsNullOrWhiteSpace(line.Row.CategorySlug))
             {
-                line.Errors.Add($"CategorySlug is required ({ParsedFilterListRow.DefaultSlug} is the store's default list).");
+                line.Errors.Add(Say($"CategorySlug is required ({ParsedFilterListRow.DefaultSlug} is the store's default list).", $"عمود CategorySlug مطلوب ({ParsedFilterListRow.DefaultSlug} هي القائمة الافتراضية للمتجر)."));
             }
             else if (!idBySlug.TryGetValue(line.Row.CategorySlug, out var id))
             {
-                line.Errors.Add($"No category has the slug '{line.Row.CategorySlug}'.");
+                line.Errors.Add(Say($"No category has the slug '{line.Row.CategorySlug}'.", $"لا توجد فئة لها الـ slug «{line.Row.CategorySlug}»."));
             }
             else
             {
@@ -229,7 +230,7 @@ internal sealed class FilterListPlanner
         if (list.Count == 0)
         {
             asked[0].Errors.Add(
-                $"This would leave '{SlugOf(id)}' without filters, and a category without a list follows its parent's. Hide the filters instead (Exclude), or use Inherit.");
+                Say($"This would leave '{SlugOf(id)}' without filters, and a category without a list follows its parent's. Hide the filters instead (Exclude), or use Inherit.", $"سيترك هذا «{SlugOf(id)}» بلا فلاتر، والفئة التي ليست لها قائمة تتبع قائمة الفئة الأم. أخفِ الفلاتر بدلًا من ذلك (Exclude)، أو استخدم Inherit."));
             return own;
         }
 
@@ -263,15 +264,15 @@ internal sealed class FilterListPlanner
             {
                 if (id == CategoryFacetSetting.DefaultCategoryId)
                 {
-                    line.Errors.Add("The store's default list has nothing to inherit from.");
+                    line.Errors.Add(Say("The store's default list has nothing to inherit from.", "القائمة الافتراضية للمتجر ليس لها ما ترث منه."));
                 }
                 else if (line.HasKey)
                 {
-                    line.Errors.Add("Inherit is for the whole category: put it on one row of its own, with FilterKey blank.");
+                    line.Errors.Add(Say("Inherit is for the whole category: put it on one row of its own, with FilterKey blank.", "العملية Inherit للفئة كلها: ضعها في صف وحدها واترك FilterKey فارغًا."));
                 }
                 else if (inheritSeen)
                 {
-                    line.Errors.Add($"'{SlugOf(id)}' has Inherit more than once in the file.");
+                    line.Errors.Add(Say($"'{SlugOf(id)}' has Inherit more than once in the file.", $"العملية Inherit مكررة للفئة «{SlugOf(id)}» في الملف."));
                 }
 
                 inheritSeen = true;
@@ -282,7 +283,7 @@ internal sealed class FilterListPlanner
             {
                 if (row.Operation != FilterListOperation.Set || !row.SaysNothing)
                 {
-                    line.Errors.Add("FilterKey is required to change a filter.");
+                    line.Errors.Add(Say("FilterKey is required to change a filter.", "عمود FilterKey مطلوب لتغيير فلتر."));
                 }
 
                 continue;
@@ -290,16 +291,16 @@ internal sealed class FilterListPlanner
 
             if (inherits)
             {
-                line.Errors.Add($"Another row says Inherit for '{SlugOf(id)}', so it cannot have filters of its own in the same file.");
+                line.Errors.Add(Say($"Another row says Inherit for '{SlugOf(id)}', so it cannot have filters of its own in the same file.", $"يوجد صف آخر به Inherit للفئة «{SlugOf(id)}»، لذلك لا يمكن أن تكون لها فلاتر خاصة في نفس الملف."));
             }
             else if (replaces && row.Operation != FilterListOperation.Replace)
             {
-                line.Errors.Add($"Another row says Replace for '{SlugOf(id)}': every row of a replaced list must say Replace.");
+                line.Errors.Add(Say($"Another row says Replace for '{SlugOf(id)}': every row of a replaced list must say Replace.", $"يوجد صف آخر به Replace للفئة «{SlugOf(id)}»: يجب أن تكون كل صفوف القائمة المستبدلة Replace."));
             }
 
             if (!seen.Add(row.FilterKey!))
             {
-                line.Errors.Add($"'{row.FilterKey}' appears more than once for '{SlugOf(id)}' in the file.");
+                line.Errors.Add(Say($"'{row.FilterKey}' appears more than once for '{SlugOf(id)}' in the file.", $"«{row.FilterKey}» مكرر للفئة «{SlugOf(id)}» في الملف."));
             }
         }
     }
@@ -311,7 +312,7 @@ internal sealed class FilterListPlanner
         if (before is null && !_filters.ContainsKey(row.FilterKey!))
         {
             var named = _filters.Values.Where(f => Same(f.Name, row.FilterKey)).ToList();
-            line.Errors.Add($"No filter has the key '{row.FilterKey}'." + (named.Count == 1 ? $" '{named[0].Name}' has the key '{named[0].Key}'." : string.Empty));
+            line.Errors.Add(Say($"No filter has the key '{row.FilterKey}'.", $"لا يوجد فلتر بالمفتاح «{row.FilterKey}».") + (named.Count == 1 ? Say($" '{named[0].Name}' has the key '{named[0].Key}'.", $" الفلتر «{named[0].Name}» مفتاحه «{named[0].Key}».") : string.Empty));
             return;
         }
 
@@ -319,11 +320,11 @@ internal sealed class FilterListPlanner
         {
             if (row.Operation == FilterListOperation.Exclude && row.IsVisible == true)
             {
-                line.Errors.Add("Exclude hides the filter, but Visible says yes.");
+                line.Errors.Add(Say("Exclude hides the filter, but Visible says yes.", "العملية Exclude تخفي الفلتر، لكن عمود Visible مكتوب به yes."));
             }
             else if (before is null && showsEverything)
             {
-                line.Errors.Add($"'{SlugOf(id)}' has no list, so it shows every filter. Give it the filters it should have first.");
+                line.Errors.Add(Say($"'{SlugOf(id)}' has no list, so it shows every filter. Give it the filters it should have first.", $"الفئة «{SlugOf(id)}» ليست لها قائمة، لذلك تعرض كل الفلاتر. حدد فلاترها أولًا."));
             }
 
             line.Leaves = row.Operation == FilterListOperation.Remove;
@@ -333,20 +334,20 @@ internal sealed class FilterListPlanner
 
         if (before is null && _filters[row.FilterKey!] is { IsActive: false } off)
         {
-            _warnings.Add($"'{off.Name}' is switched off in the filter library, so customers will not see it on '{SlugOf(id)}'.");
+            _warnings.Add(Say($"'{off.Name}' is switched off in the filter library, so customers will not see it on '{SlugOf(id)}'.", $"الفلتر «{off.Name}» متوقف في مكتبة الفلاتر، لذلك لن يراه العملاء في «{SlugOf(id)}»."));
         }
 
         foreach (var (column, name) in new[] { ("NameEN", row.NameEn), ("NameAR", row.NameAr) })
         {
             if (name?.Length > NameMaxLength)
             {
-                line.Errors.Add($"{column} is longer than {NameMaxLength} characters.");
+                line.Errors.Add(Say($"{column} is longer than {NameMaxLength} characters.", $"عمود {column} أطول من {NameMaxLength} حرف."));
             }
         }
 
         if ((row.ClearFields ?? []).Where(f => !Clearable.Contains(f, StringComparer.OrdinalIgnoreCase)).ToList() is { Count: > 0 } unknown)
         {
-            line.Errors.Add($"ClearFields can name NameEN, NameAR and ShowWhen, not {string.Join(", ", unknown)}.");
+            line.Errors.Add(Say($"ClearFields can name NameEN, NameAR and ShowWhen, not {string.Join(", ", unknown)}.", $"عمود ClearFields يقبل NameEN وNameAR وShowWhen فقط، وليس {string.Join(", ", unknown)}."));
         }
 
         var current = before ?? new CategoryFilterInput(_filters[row.FilterKey!].Key, null, null, true);
@@ -379,15 +380,15 @@ internal sealed class FilterListPlanner
 
         if (needs is null || values is not { Count: > 0 })
         {
-            line.Errors.Add(needs is null ? "ShowWhenValues needs the filter they belong to in ShowWhenFilter." : "ShowWhenFilter needs the values that show this filter in ShowWhenValues.");
+            line.Errors.Add(needs is null ? Say("ShowWhenValues needs the filter they belong to in ShowWhenFilter.", "عمود ShowWhenValues يحتاج الفلتر التابع له في ShowWhenFilter.") : Say("ShowWhenFilter needs the values that show this filter in ShowWhenValues.", "عمود ShowWhenFilter يحتاج القيم التي تُظهر هذا الفلتر في ShowWhenValues."));
         }
         else if (Same(needs, row.FilterKey))
         {
-            line.Errors.Add("ShowWhenFilter: a filter cannot wait for itself.");
+            line.Errors.Add(Say("ShowWhenFilter: a filter cannot wait for itself.", "عمود ShowWhenFilter: لا يمكن أن ينتظر الفلتر نفسه."));
         }
         else if (!_filters.TryGetValue(needs, out var parent))
         {
-            line.Errors.Add($"ShowWhenFilter: no filter has the key '{needs}'.");
+            line.Errors.Add(Say($"ShowWhenFilter: no filter has the key '{needs}'.", $"عمود ShowWhenFilter: لا يوجد فلتر بالمفتاح «{needs}»."));
         }
         else
         {
@@ -399,8 +400,8 @@ internal sealed class FilterListPlanner
                 if (value is null && labelled.Count != 1)
                 {
                     line.Errors.Add(labelled.Count == 0
-                        ? $"ShowWhenValues: '{text}' is not a value of '{parent.Key}'. Separate several values with |."
-                        : $"ShowWhenValues: '{text}' is the label of several values of '{parent.Key}' ({string.Join(", ", labelled)}). Use one of those.");
+                        ? Say($"ShowWhenValues: '{text}' is not a value of '{parent.Key}'. Separate several values with |.", $"عمود ShowWhenValues: «{text}» ليست قيمة في «{parent.Key}». افصل بين القيم بعلامة |.")
+                        : Say($"ShowWhenValues: '{text}' is the label of several values of '{parent.Key}' ({string.Join(", ", labelled)}). Use one of those.", $"عمود ShowWhenValues: «{text}» اسم لأكثر من قيمة في «{parent.Key}» ({string.Join(", ", labelled)}). استخدم واحدة منها."));
                     continue;
                 }
 
@@ -410,7 +411,7 @@ internal sealed class FilterListPlanner
             found = found.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (JsonSerializer.Serialize(found).Length > ConditionMaxLength)
             {
-                line.Errors.Add("ShowWhenValues has too many values.");
+                line.Errors.Add(Say("ShowWhenValues has too many values.", "عمود ShowWhenValues به قيم أكثر من المسموح."));
             }
 
             return (parent.Key, found);
@@ -472,7 +473,7 @@ internal sealed class FilterListPlanner
             var needs = item.DependsOnGroupKey!;
             if (!byKey.TryGetValue(needs, out var parent) || !parent.IsVisible)
             {
-                result.Add((item.GroupKey, needs, $"'{item.GroupKey}' is shown only after '{needs}', which is {(parent is null ? "not on this list" : "hidden on this list")}."));
+                result.Add((item.GroupKey, needs, Say($"'{item.GroupKey}' is shown only after '{needs}', which is {(parent is null ? "not on this list" : "hidden on this list")}.", $"«{item.GroupKey}» لا يظهر إلا بعد «{needs}»، و«{needs}» {(parent is null ? "ليس في هذه القائمة" : "مخفي في هذه القائمة")}.")));
                 continue;
             }
 
@@ -481,7 +482,7 @@ internal sealed class FilterListPlanner
             {
                 if (Same(next, item.GroupKey))
                 {
-                    result.Add((item.GroupKey, needs, $"'{item.GroupKey}' and '{needs}' wait for each other, so neither could ever be shown."));
+                    result.Add((item.GroupKey, needs, Say($"'{item.GroupKey}' and '{needs}' wait for each other, so neither could ever be shown.", $"«{item.GroupKey}» و«{needs}» ينتظر كل منهما الآخر، لذلك لن يظهر أي منهما.")));
                     break;
                 }
             }
@@ -545,7 +546,7 @@ internal sealed class FilterListPlanner
         var (before, after) = (Describe(start, source, hadOwn), Describe(list, null, true));
         if (before != after)
         {
-            carrier.Changes.Add(new("FilterList", before, after));
+            carrier.Changes.Add(new("FilterList", before, after) { Stamp = $"{Plain(start)}|{source}|{hadOwn}>{Plain(list)}" });
             carrier.Status = carrier.Status == CatalogImportRowStatus.Duplicate ? CatalogImportRowStatus.Updated : carrier.Status;
         }
 
@@ -558,8 +559,8 @@ internal sealed class FilterListPlanner
         if (start.Count == 0)
         {
             _warnings.Add(id == CategoryFacetSetting.DefaultCategoryId
-                ? "Until now there was no default list, so categories without a list of their own showed every filter. After this import they show only the filters on the default list."
-                : $"'{SlugOf(id)}' had no list to follow, so it showed every filter. After this import it shows only the ones on its list.");
+                ? Say("Until now there was no default list, so categories without a list of their own showed every filter. After this import they show only the filters on the default list.", "لم تكن هناك قائمة افتراضية، لذلك كانت الفئات التي ليست لها قائمة تعرض كل الفلاتر. بعد هذا الاستيراد ستعرض فلاتر القائمة الافتراضية فقط.")
+                : Say($"'{SlugOf(id)}' had no list to follow, so it showed every filter. After this import it shows only the ones on its list.", $"لم تكن للفئة «{SlugOf(id)}» قائمة تتبعها، لذلك كانت تعرض كل الفلاتر. بعد هذا الاستيراد ستعرض فلاتر قائمتها فقط."));
         }
 
         WarnFollowers(id);
@@ -570,13 +571,16 @@ internal sealed class FilterListPlanner
         var followers = _categories.Values.Count(c => c.Id != id && _stored.Own(c.Id) is null && _stored.SourceFor(c.Id) == id && !_byCategory.ContainsKey(c.Id));
         if (followers > 0)
         {
-            _warnings.Add($"{followers} {(followers == 1 ? "category follows" : "categories follow")} the list of '{SlugOf(id)}' and will change with it.");
+            _warnings.Add(Say($"{followers} {(followers == 1 ? "category follows" : "categories follow")} the list of '{SlugOf(id)}' and will change with it.", $"عدد الفئات التي تتبع قائمة «{SlugOf(id)}» وستتغير معها: {followers}."));
         }
     }
 
     private string Describe(IReadOnlyList<CategoryFilterInput> list, Guid? source, bool own) =>
-        list.Count == 0 ? "Not set: every filter is shown"
-            : $"{(own ? "Own" : $"Inherited from {SlugOf(source!.Value)}")}: {string.Join("; ", list.Select(i => i.IsVisible ? i.GroupKey : $"{i.GroupKey} (hidden)"))}";
+        list.Count == 0 ? Say("Not set: every filter is shown", "غير محددة: تظهر كل الفلاتر")
+            : $"{(own ? Say("Own", "قائمة خاصة") : Say($"Inherited from {SlugOf(source!.Value)}", $"موروثة من {SlugOf(source!.Value)}"))}: {string.Join("; ", list.Select(i => i.IsVisible ? i.GroupKey : $"{i.GroupKey} ({Say("hidden", "مخفي")})"))}";
+
+    /// <summary>The same list without a word in any language, for the plan's stamp.</summary>
+    private static string Plain(IReadOnlyList<CategoryFilterInput> list) => string.Join(';', list.Select(i => $"{i.GroupKey}{(i.IsVisible ? "" : "-")}"));
 
     private static bool Equal(IReadOnlyList<CategoryFilterInput> a, IReadOnlyList<CategoryFilterInput> b) =>
         a.Count == b.Count && a.Zip(b).All(p => p.First with { DependsOnValues = null } == p.Second with { DependsOnValues = null }

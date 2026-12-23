@@ -108,4 +108,52 @@
   <data name="Errors.Identity_BlockedIpAlreadyExists" xml:space="preserve">
     <value>This IP address or range is already blocked.</value>
   </data>
+  <data name="Errors.ImportExport_PackageJobNotFound" xml:space="preserve">
+    <value>The import/export job was not found.</value>
+  </data>
+  <data name="Errors.ImportExport_PackageNotUploaded" xml:space="preserve">
+    <value>Upload a package before validating or executing an import.</value>
+  </data>
+  <data name="Errors.ImportExport_PackageAlreadyExecuted" xml:space="preserve">
+    <value>This import has already been executed.</value>
+  </data>
+  <data name="Errors.ImportExport_UnsupportedFormat" xml:space="preserve">
+    <value>Only .hambox, .xlsx, .xlsm, and .csv files are supported.</value>
+  </data>
+  <data name="Errors.ImportExport_PasswordRequired" xml:space="preserve">
+    <value>This package is password-protected. Provide the password to continue.</value>
+  </data>
+  <data name="Errors.ImportExport_InvalidPassword" xml:space="preserve">
+    <value>The package password is incorrect or the file is corrupted.</value>
+  </data>
+  <data name="Errors.ImportExport_ParsingFailed" xml:space="preserve">
+    <value>The file could not be read. Check that it matches the expected template.</value>
+  </data>
+  <data name="Errors.ImportExport_ExportScopeEmpty" xml:space="preserve">
+    <value>Select at least one product, a filter, or the entire catalog to export.</value>
+  </data>
+  <data name="Errors.ImportExport_ExportSheetNotSupported" xml:space="preserve">
+    <value>This kind of data has no sheet of its own to export.</value>
+  </data>
+  <data name="Errors.Catalog_ExportCodesNotPermitted" xml:space="preserve">
+    <value>Exporting digital codes requires the permission to reveal inventory codes.</value>
+  </data>
+  <data name="Errors.Catalog_ExportCostsNotPermitted" xml:space="preserve">
+    <value>Exporting supplier buying prices requires the permission to view costs.</value>
+  </data>
+  <data name="Errors.Catalog_FilterListsNotPermitted" xml:space="preserve">
+    <value>Importing filter lists requires the permission to edit categories.</value>
+  </data>
+  <data name="Errors.Filters_ImportNotFound" xml:space="preserve">
+    <value>This import was not found.</value>
+  </data>
+  <data name="Errors.Filters_ImportAlreadyUndone" xml:space="preserve">
+    <value>This import was already undone.</value>
+  </data>
+  <data name="Errors.Filters_ImportCannotUndo" xml:space="preserve">
+    <value>A filter library import is undone from Change History.</value>
+  </data>
+  <data name="Errors.Filters_TooManyRows" xml:space="preserve">
+    <value>This is more than one sheet can hold. Export a category at a time.</value>
+  </data>
 </root>

@@ -3,6 +3,7 @@ using ClosedXML.Excel;
 using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 using HAMBOX.Modules.Catalog.Domain.Enums;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.Packaging;
 
@@ -496,7 +497,7 @@ internal sealed class CatalogImportParser(IHamboxPackageReader hamboxReader) : I
 
     /// <summary>A position that is not a whole number is reported: left alone it would look imported.</summary>
     internal static string? SortOrderProblem(string value) =>
-        string.IsNullOrWhiteSpace(value) || OptionalInt(value) is not null ? null : $"SortOrder '{value}' is not a whole number.";
+        string.IsNullOrWhiteSpace(value) || OptionalInt(value) is not null ? null : Say($"SortOrder '{value}' is not a whole number.", $"قيمة SortOrder «{value}» ليست رقمًا صحيحًا.");
 
     /// <summary>The cell's text when it is not an operation we know, so a typo is reported instead of running as Auto.</summary>
     internal static string? UnknownOperation(string value) =>

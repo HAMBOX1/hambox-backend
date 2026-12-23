@@ -1,6 +1,7 @@
 using HAMBOX.Modules.Catalog.Application.Features.Inventory;
 using HAMBOX.Modules.Catalog.Application.Services;
 using HAMBOX.Modules.Catalog.Domain.Inventory;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -97,7 +98,7 @@ public static partial class CatalogImportMatcher
         {
             if (scope.CategoryProblem(slug) is { } additionalProblem)
             {
-                errors.Add($"Additional category: {additionalProblem}");
+                errors.Add(Say($"Additional category: {additionalProblem}", $"فئة إضافية: {additionalProblem}"));
                 issues.Add(new("AdditionalCategorySlugs", slug, "UnknownCategory"));
             }
         }
@@ -113,7 +114,7 @@ public static partial class CatalogImportMatcher
 
         if (!VariantContentHandlers.IsPicture(content.ImageUrl))
         {
-            errors.Add("MainImageRef: the picture's address is not valid.");
+            errors.Add(Say("MainImageRef: the picture's address is not valid.", "عمود MainImageRef: عنوان الصورة غير صحيح."));
         }
     }
 

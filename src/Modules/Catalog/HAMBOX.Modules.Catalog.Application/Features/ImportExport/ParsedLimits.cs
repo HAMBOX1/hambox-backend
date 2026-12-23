@@ -1,4 +1,5 @@
 using HAMBOX.Modules.Catalog.Application.Services;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -30,7 +31,7 @@ public sealed record ParsedLimits(
                 return number;
             }
 
-            problems.Add($"{column} must be a whole number of 1 or more, or {ParsedVariantContent.None} for no maximum.");
+            problems.Add(Say($"{column} must be a whole number of 1 or more, or {ParsedVariantContent.None} for no maximum.", $"يجب أن يكون {column} رقمًا صحيحًا من 1 فأكثر، أو {ParsedVariantContent.None} لعدم وجود حد أقصى."));
             return null;
         }
 
@@ -39,7 +40,7 @@ public sealed record ParsedLimits(
             var value = CatalogImportText.YesNo(cell);
             if (cell.Length > 0 && value is null)
             {
-                problems.Add($"{column} must be yes or no.");
+                problems.Add(Say($"{column} must be yes or no.", $"يجب أن يكون {column} إما yes أو no."));
             }
 
             return value;

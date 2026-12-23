@@ -1,4 +1,5 @@
 using HAMBOX.Modules.Catalog.Domain.Enums;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -28,7 +29,7 @@ public static partial class CatalogImportMatcher
             var issues = new List<CatalogImportFieldIssue>();
             if (string.IsNullOrWhiteSpace(row.Name))
             {
-                errors.Add("Name is required.");
+                errors.Add(Say("Name is required.", "الاسم مطلوب."));
             }
 
             if (problem is not null)
@@ -47,7 +48,7 @@ public static partial class CatalogImportMatcher
                 var color = existing?.Color is { } current && current == row.Color.Trim() ? current : InternalCategoryColors.FromSheet(row.Color);
                 if (color is null)
                 {
-                    errors.Add($"Color '{row.Color}' is not one of {string.Join(", ", InternalCategoryColors.Labels)}, or a hex colour such as #22C55E.");
+                    errors.Add(Say($"Color '{row.Color}' is not one of {string.Join(", ", InternalCategoryColors.Labels)}, or a hex colour such as #22C55E.", $"اللون «{row.Color}» ليس من الألوان المتاحة: {string.Join(", ", InternalCategoryColors.Labels)}، ولا كود لون مثل #22C55E."));
                 }
 
                 row = row with { Color = color };
@@ -56,21 +57,21 @@ public static partial class CatalogImportMatcher
             TooLong(errors, "Name", row.Name, 200);
             TooLong(errors, "Description", row.Description, 1000);
             TooLong(errors, "Icon", row.Icon, 50);
-            ModeProblem(errors, mode, existing is not null, $"Internal category '{row.Name}'");
+            ModeProblem(errors, mode, existing is not null, Say($"Internal category '{row.Name}'", $"الفئة الداخلية «{row.Name}»"));
 
             if (parentProblem is not null)
             {
-                errors.Add($"Parent: {parentProblem}");
+                errors.Add(Say($"Parent: {parentProblem}", $"الفئة الأم: {parentProblem}"));
                 issues.Add(new("ParentName", row.ParentName ?? row.ParentKey!, "UnknownCollection"));
             }
             else if (matcher.IsInLoop(i))
             {
-                errors.Add($"Internal category '{row.Name}' would end up under itself, which would make a loop.");
+                errors.Add(Say($"Internal category '{row.Name}' would end up under itself, which would make a loop.", $"الفئة الداخلية «{row.Name}» ستصبح تحت نفسها، وهذا غير ممكن."));
             }
 
             if (errors.Count == 0 && !seen.Add(existing?.Id.ToString() ?? $"{row.ParentToken}\n{row.Name.Trim()}"))
             {
-                errors.Add($"Internal category '{row.Name}' appears more than once in the file.");
+                errors.Add(Say($"Internal category '{row.Name}' appears more than once in the file.", $"الفئة الداخلية «{row.Name}» مكررة في الملف."));
             }
 
             if (errors.Count > 0)

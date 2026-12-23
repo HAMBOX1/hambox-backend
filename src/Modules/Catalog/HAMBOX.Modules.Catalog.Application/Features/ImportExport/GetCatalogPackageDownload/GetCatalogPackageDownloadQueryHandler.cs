@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport.GetCatalogPackageDownload;
 
-internal sealed class GetCatalogPackageDownloadQueryHandler(ICatalogDbContext dbContext, IFileStorage fileStorage)
+internal sealed class GetCatalogPackageDownloadQueryHandler(ICatalogDbContext dbContext, IFileStorage fileStorage, IFilterSheetCodec sheets)
     : IRequestHandler<GetCatalogPackageDownloadQuery, Result<CatalogPackageDownloadDto>>
 {
     public async Task<Result<CatalogPackageDownloadDto>> Handle(
@@ -21,6 +21,14 @@ internal sealed class GetCatalogPackageDownloadQueryHandler(ICatalogDbContext db
         if (job is null || job.Status != CatalogPackageJobStatus.Completed || string.IsNullOrEmpty(job.ResultStorageKey))
         {
             return Result.Failure<CatalogPackageDownloadDto>(CatalogErrors.PackageJobNotFound);
+        }
+
+        if (job.Direction == CatalogPackageDirection.Import)
+        {
+            var rows = await CatalogImportResults.ReadAsync(fileStorage, job.ResultStorageKey, cancellationToken);
+            return Result.Success(new CatalogPackageDownloadDto(
+                job.ResultFileName ?? "import-result.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                sheets.Write(CatalogImportResults.ToSheet(rows), "xlsx")));
         }
 
         await using var stream = await fileStorage.OpenReadAsync(job.ResultStorageKey, cancellationToken);

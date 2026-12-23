@@ -3,6 +3,7 @@ using HAMBOX.Modules.Catalog.Application.Abstractions;
 using HAMBOX.Modules.Catalog.Application.Features.Products;
 using HAMBOX.Modules.Catalog.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -45,13 +46,13 @@ public static partial class CatalogImportMatcher
             {
                 if (!found)
                 {
-                    errors.Add($"Variant '{row.Sku}' was not found.");
+                    errors.Add(Say($"Variant '{row.Sku}' was not found.", $"الخيار «{row.Sku}» غير موجود."));
                     issues.Add(new("SKU", row.Sku, "UnknownVariant"));
                 }
 
                 if (!skusInFile.Add(row.Sku))
                 {
-                    errors.Add($"SKU '{row.Sku}' appears more than once in the file.");
+                    errors.Add(Say($"SKU '{row.Sku}' appears more than once in the file.", $"كود SKU «{row.Sku}» مكرر في الملف."));
                 }
             }
 
@@ -59,21 +60,21 @@ public static partial class CatalogImportMatcher
             var rate = isUsd ? 1m : context.Rates?.GetValueOrDefault(row.Currency.ToUpperInvariant()) ?? 0m;
             if (!PriceCurrencies.Contains(row.Currency, StringComparer.OrdinalIgnoreCase))
             {
-                errors.Add($"Currency must be one of {string.Join(", ", PriceCurrencies)}.");
+                errors.Add(Say($"Currency must be one of {string.Join(", ", PriceCurrencies)}.", $"يجب أن تكون العملة إحدى هذه: {string.Join(", ", PriceCurrencies)}."));
             }
             else if (rate <= 0)
             {
-                errors.Add($"There is no exchange rate for {row.Currency}, so these prices cannot be converted to USD.");
+                errors.Add(Say($"There is no exchange rate for {row.Currency}, so these prices cannot be converted to USD.", $"لا يوجد سعر صرف للعملة {row.Currency}، لذلك لا يمكن تحويل هذه الأسعار إلى الدولار."));
             }
 
             if (!context.AllowCosts && (row.CostPrice is not null || CatalogImportText.Names(row.ClearFields, "Cost Price", "CostPrice")))
             {
-                errors.Add("You do not have permission to see costs, so the Cost Price column must be left blank.");
+                errors.Add(Say("You do not have permission to see costs, so the Cost Price column must be left blank.", "ليست لديك صلاحية رؤية التكلفة، لذلك اترك عمود Cost Price فارغًا."));
             }
 
             if (CatalogImportText.Names(row.ClearFields, "Normal Price", "NormalPrice"))
             {
-                errors.Add("The Normal Price cannot be cleared: a variant without one cannot be sold.");
+                errors.Add(Say("The Normal Price cannot be cleared: a variant without one cannot be sold.", "لا يمكن مسح Normal Price: الخيار بلا سعر لا يمكن بيعه."));
             }
 
             if (errors.Count > 0 || match is null)
@@ -109,11 +110,11 @@ public static partial class CatalogImportMatcher
 
                 if (zeroAllowed ? usd < 0 : usd <= 0)
                 {
-                    errors.Add(zeroAllowed ? $"{label} must not be negative." : $"{label} must be greater than zero{(isUsd ? string.Empty : " after it is converted to USD")}.");
+                    errors.Add(zeroAllowed ? Say($"{label} must not be negative.", $"لا يمكن أن يكون {label} سالبًا.") : Say($"{label} must be greater than zero{(isUsd ? string.Empty : " after it is converted to USD")}.", $"يجب أن يكون {label} أكبر من صفر{(isUsd ? string.Empty : " بعد تحويله إلى الدولار")}."));
                 }
                 else if (usd > ProductPublishGuard.MaxPrice)
                 {
-                    errors.Add($"{label} must be {ProductPublishGuard.MaxPrice:N0} or less.");
+                    errors.Add(Say($"{label} must be {ProductPublishGuard.MaxPrice:N0} or less.", $"يجب ألا يزيد {label} على {ProductPublishGuard.MaxPrice:N0}."));
                 }
 
                 changes.Add(new(field, Money(stored), isUsd ? Money(usd) : $"{Money(usd)} ({Money(given)} {row.Currency.ToUpperInvariant()})"));
@@ -152,12 +153,12 @@ public static partial class CatalogImportMatcher
                     : CatalogImportText.Names(row.ClearFields, "Sale End", "SaleEnd") ? null : current.SaleEndsOn;
                 if (newSale is not null && row.SaleEnd is null && end < now)
                 {
-                    errors.Add($"The sale ended on {end.Value.UtcDateTime:yyyy-MM-dd}, so this Sale Price would not apply. Give a new Sale End, or name Sale End in ClearFields.");
+                    errors.Add(Say($"The sale ended on {end.Value.UtcDateTime:yyyy-MM-dd}, so this Sale Price would not apply. Give a new Sale End, or name Sale End in ClearFields.", $"انتهى التخفيض في {end.Value.UtcDateTime:yyyy-MM-dd}، لذلك لن يُطبَّق Sale Price هذا. اكتب Sale End جديدًا، أو اكتب Sale End في عمود ClearFields."));
                 }
             }
             else if (!saleEnded && (row.SaleStart is not null || row.SaleEnd is not null))
             {
-                warnings.Add($"SKU '{row.Sku}': sale dates were ignored because there is no Sale Price.");
+                warnings.Add(Say($"SKU '{row.Sku}': sale dates were ignored because there is no Sale Price.", $"كود SKU «{row.Sku}»: تم تجاهل تواريخ التخفيض لأنه لا يوجد Sale Price."));
             }
 
             var datesBefore = changes.Count;
@@ -165,18 +166,18 @@ public static partial class CatalogImportMatcher
             Date("SaleEnd", end, current.SaleEndsOn);
             if (changes.Count > datesBefore && start is { } s && end is { } e && e < s)
             {
-                errors.Add("Sale End must not be before Sale Start.");
+                errors.Add(Say("Sale End must not be before Sale Start.", "لا يمكن أن يكون Sale End قبل Sale Start."));
             }
 
             if (errors.Count == 0 && sale is { } salePrice && salePrice >= (newNormal ?? sellsAt))
             {
                 if (newSale is not null || changes.Count > datesBefore)
                 {
-                    errors.Add($"Sale Price must be lower than the Normal Price ({Money(newNormal ?? sellsAt)}).");
+                    errors.Add(Say($"Sale Price must be lower than the Normal Price ({Money(newNormal ?? sellsAt)}).", $"يجب أن يكون Sale Price أقل من Normal Price ({Money(newNormal ?? sellsAt)})."));
                 }
                 else if (newNormal is not null && !(end < now))
                 {
-                    errors.Add($"Normal Price would not be above the current sale price ({Money(salePrice)}). Give a lower Sale Price too, or end the sale first.");
+                    errors.Add(Say($"Normal Price would not be above the current sale price ({Money(salePrice)}). Give a lower Sale Price too, or end the sale first.", $"لن يكون Normal Price أعلى من سعر التخفيض الحالي ({Money(salePrice)}). اكتب Sale Price أقل أيضًا، أو أنهِ التخفيض أولًا."));
                 }
             }
 

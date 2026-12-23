@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Application.Features.ImportExport;
 
@@ -161,7 +162,7 @@ internal sealed class InternalCategoryMatcher
         {
             0 => (fresh, null),
             1 => (new(matches[0], -1), null),
-            _ => (fresh, $"'{r.Name}' is the name of more than one internal category. Fill in its Key (our export writes it)."),
+            _ => (fresh, Say($"'{r.Name}' is the name of more than one internal category. Fill in its Key (our export writes it).", $"«{r.Name}» اسم لأكثر من فئة داخلية. اكتب مفتاحها في عمود Key (موجود في ملف التصدير).")),
         };
     }
 
@@ -216,11 +217,11 @@ internal sealed class InternalCategoryMatcher
         var fresh = candidates.Where(c => c.Id is null).ToList();
         return candidates.Count switch
         {
-            0 => (null, $"Internal category '{text}' was not found."),
+            0 => (null, Say($"Internal category '{text}' was not found.", $"الفئة الداخلية «{text}» غير موجودة.")),
             1 => (candidates[0], null),
             // A file that brings its own new "Codes" means that one, not a stored one that happens to share the name.
             _ when fresh.Count == 1 && candidates.Count == 1 + _index.FindName(text).Count() => (fresh[0], null),
-            _ => (null, $"'{text}' is the name of more than one internal category. Use its Key or its full path (Parent > {text})."),
+            _ => (null, Say($"'{text}' is the name of more than one internal category. Use its Key or its full path (Parent > {text}).", $"«{text}» اسم لأكثر من فئة داخلية. استخدم مفتاحها أو المسار الكامل (Parent > {text}).")),
         };
     }
 

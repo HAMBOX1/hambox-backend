@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using HAMBOX.Application.Abstractions;
@@ -22,6 +23,7 @@ using HAMBOX.Modules.Suppliers.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using static HAMBOX.Modules.Catalog.Application.Services.AdminLanguage;
 
 namespace HAMBOX.Modules.Catalog.Infrastructure.BackgroundJobs;
 
@@ -61,7 +63,10 @@ internal sealed class ExecuteCatalogImportJobHandler(
             return; // a retry of a run that already committed must not import the file a second time
         }
 
+        // Only the words follow the admin: numbers and dates stay the server's. (Set in an async method, so it ends with it.)
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(payload.Language ?? "en");
         var summary = new ImportRunSummary();
+        string? resultKey = null;
         operation.Name = "CatalogImport";
         operation.Source = CatalogOperationSource.Import;
         operation.UserId = job.CreatedBy;
@@ -90,7 +95,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 && CatalogImportMatcher.ToReport(job.Id, job.Format, job.EntityType, plan).Fingerprint != expected)
             {
                 throw new CatalogImportBlockedException(
-                    "The catalog changed after this file was checked, so nothing was imported. Check the file again to see what it would do now.");
+                    Say("The catalog changed after this file was checked, so nothing was imported. Check the file again to see what it would do now.", "تغيّر الكتالوج بعد فحص هذا الملف، لذلك لم يتم استيراد أي شيء. افحص الملف مرة أخرى لترى ما سيفعله الآن."));
             }
 
             // A Stock sheet is nothing but codes (filed under variants that already exist), so it needs both switches on whatever the wizard sent.
@@ -107,14 +112,15 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 if (summary.Failed > 0 && (!payload.AllowPartial || job.EntityType == CatalogImportEntityType.FilterLists))
                 {
                     throw new CatalogImportBlockedException(
-                        $"{summary.Failed} row{(summary.Failed == 1 ? " has" : "s have")} errors, so nothing was imported. Fix them, or approve importing only the valid rows. "
+                        Say($"{summary.Failed} row{(summary.Failed == 1 ? " has" : "s have")} errors, so nothing was imported. Fix them, or approve importing only the valid rows. ", $"عدد الصفوف التي بها أخطاء: {summary.Failed}، لذلك لم يتم استيراد أي شيء. صحّحها، أو وافق على استيراد الصفوف السليمة فقط. ")
                         + string.Join(" ", summary.Errors.Take(5)));
                 }
 
                 await MoveLinkedRecordsAsync(summary.Moves, ct);
 
                 // Saved in the same transaction: the job is marked done exactly when its changes are.
-                job.MarkCompleted(null, null, JsonSerializer.Serialize(new CatalogPackageSummary(
+                resultKey = await SaveRowsAsync(summary.Rows(plan), ct);
+                job.MarkCompleted(resultKey, resultKey is null ? null : $"{Path.GetFileNameWithoutExtension(job.FileName)}-result.xlsx", JsonSerializer.Serialize(new CatalogPackageSummary(
                     summary.Created, summary.Updated, summary.Skipped, summary.Failed, summary.Errors, summary.NewVariantGroups,
                     summary.Moved, summary.Replaced, summary.Removed)));
                 await catalogDb.SaveChangesAsync(ct);
@@ -147,6 +153,11 @@ internal sealed class ExecuteCatalogImportJobHandler(
             // A rejected save leaves the offending rows tracked, so saving the failure on the same tracker would throw
             // again and the job would stay "Queued" forever. Drop the tracked state and record the failure cleanly.
             catalogDb.ChangeTracker.Clear();
+            if (resultKey is not null)
+            {
+                await DropRowsAsync(resultKey); // it tells of changes that were taken back
+            }
+
             var failedJob = await catalogDb.CatalogPackageJobs.FirstAsync(j => j.Id == payload.PackageJobId, CancellationToken.None);
             failedJob.MarkFailed(CatalogImportFailure.Describe(ex));
             await catalogDb.SaveChangesAsync(CancellationToken.None);
@@ -154,6 +165,33 @@ internal sealed class ExecuteCatalogImportJobHandler(
             {
                 throw;
             }
+        }
+    }
+
+    /// <summary>The rows' outcomes, for the result screen and its download. The import is what matters: it goes on without them if they can't be stored.</summary>
+    private async Task<string?> SaveRowsAsync(IReadOnlyList<CatalogImportRowOutcome> rows, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var file = CatalogImportResults.Write(rows);
+            return (await fileStorage.SaveAsync(file, "import-result.zip", CatalogImportResults.ContentType, CatalogImportResults.Folder, cancellationToken)).StorageKey;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "The row results of an import could not be stored");
+            return null;
+        }
+    }
+
+    private async Task DropRowsAsync(string storageKey)
+    {
+        try
+        {
+            await fileStorage.DeleteAsync(storageKey, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The row results of a failed import could not be removed");
         }
     }
 
@@ -235,7 +273,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
             (await catalogDb.Categories.AsNoTracking().Select(c => new { c.Id, c.Slug }).ToListAsync(cancellationToken))
                 .ForEach(c => { slugToId[c.Slug] = c.Id; takenSlugs.Add(c.Slug); });
 
-            FailInvalid(plan.Categories, r => $"Category '{r.Slug}'", summary);
+            FailInvalid(plan.Categories, r => Say($"Category '{r.Slug}'", $"الفئة «{r.Slug}»"), summary);
             var remaining = new List<CatalogImportPlanRow<ParsedCategoryRow>>(plan.Categories.Where(r => r.Status != CatalogImportRowStatus.Invalid));
             var placed = new List<Category>();
             var progressed = true;
@@ -257,6 +295,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
                         {
                             summary.Skipped++;
+                            summary.Left(planRow, row.Slug);
                         }
                         else
                         {
@@ -277,6 +316,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                             }
 
                             summary.Updated++;
+                            summary.Set(planRow, CatalogImportOutcome.Updated, existing.Slug);
                         }
 
                         slugToId[row.Slug] = existingId;
@@ -302,6 +342,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         slugToId[slug] = category.Id;
                         takenSlugs.Add(slug);
                         summary.Created++;
+                        summary.Set(planRow, CatalogImportOutcome.Created, slug);
                     }
 
                     remaining.Remove(planRow);
@@ -312,7 +353,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
             foreach (var stuck in remaining)
             {
                 summary.Failed++;
-                summary.Errors.Add($"Category '{stuck.Row.Slug}': parent category could not be resolved.");
+                summary.Errors.Add(Say($"Category '{stuck.Row.Slug}': parent category could not be resolved.", $"الفئة «{stuck.Row.Slug}»: تعذّر تحديد الفئة الأم."));
+                summary.FailedSince(stuck, summary.Errors.Count - 1);
             }
 
             await catalogDb.SaveChangesAsync(cancellationToken);
@@ -337,7 +379,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 collectionTokenToId[stored.Ref(id)] = id;
             }
 
-            FailInvalid(plan.Collections, r => $"Internal category '{r.Name}'", summary);
+            FailInvalid(plan.Collections, r => Say($"Internal category '{r.Name}'", $"الفئة الداخلية «{r.Name}»"), summary);
             var remainingCollections = plan.Collections.Where(r => r.Status != CatalogImportRowStatus.Invalid).ToList();
             var progressedCollections = true;
             while (remainingCollections.Count > 0 && progressedCollections)
@@ -357,6 +399,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
                         {
                             summary.Skipped++;
+                            summary.Left(planRow, row.Name);
                         }
                         else
                         {
@@ -367,6 +410,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                                 row.Name, Kept(row.Description, existing.Description, "Description", "DescriptionEN"), Kept(row.Color, existing.Color, "Color"),
                                 Kept(row.Icon, existing.Icon, "Icon"), parentId, row.SortOrder ?? existing.SortOrder);
                             summary.Updated++;
+                            summary.Set(planRow, CatalogImportOutcome.Updated, existing.Name);
                         }
                     }
                     else
@@ -375,6 +419,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         catalogDb.ProductCollections.Add(collection);
                         collectionTokenToId[row.Token!] = collection.Id;
                         summary.Created++;
+                        summary.Set(planRow, CatalogImportOutcome.Created, collection.Name);
                     }
 
                     remainingCollections.Remove(planRow);
@@ -385,7 +430,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
             foreach (var stuck in remainingCollections)
             {
                 summary.Failed++;
-                summary.Errors.Add($"Internal category '{stuck.Row.Name}': its parent could not be resolved.");
+                summary.Errors.Add(Say($"Internal category '{stuck.Row.Name}': its parent could not be resolved.", $"الفئة الداخلية «{stuck.Row.Name}»: تعذّر تحديد الفئة الأم."));
+                summary.FailedSince(stuck, summary.Errors.Count - 1);
             }
 
             await catalogDb.SaveChangesAsync(cancellationToken);
@@ -396,12 +442,13 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
         // ---------- Products (always processed — the base entity for both formats) ----------
         var productIndex = await catalogDb.Products.AsNoTracking().Select(p => new { p.Id, p.ParentSku }).ToListAsync(cancellationToken);
+        var skuById = productIndex.ToDictionary(p => p.Id, p => p.ParentSku);
         var lookup = new CatalogProductLookup(productIndex.Select(p => (p.Id, p.ParentSku)));
         var takenParentSkus = productIndex.Select(p => p.ParentSku).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         Guid? ProductId(string reference) => productKeyToId.TryGetValue(reference, out var id) ? id : lookup.Find(reference);
 
         {
-            FailInvalid(plan.Products, r => $"Product '{r.ParentSku ?? r.NameEn}'", summary);
+            FailInvalid(plan.Products, r => Say($"Product '{r.ParentSku ?? r.NameEn}'", $"المنتج «{r.ParentSku ?? r.NameEn}»"), summary);
             var updating = plan.Products
                 .Where(r => r.Status == CatalogImportRowStatus.Updated && r.ExistingId is not null)
                 .Select(r => r.ExistingId!.Value).ToList();
@@ -420,6 +467,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
                     {
                         summary.Skipped++;
+                        summary.Left(planRow, skuById.GetValueOrDefault(knownId) ?? CatalogProductLookup.ShortCode(knownId), knownId);
                         continue;
                     }
                 }
@@ -430,7 +478,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     if (!slugToId.TryGetValue(row.CategorySlug, out var resolved))
                     {
                         summary.Failed++;
-                        summary.Errors.Add($"Product '{row.NameEn}': category '{row.CategorySlug}' could not be resolved.");
+                        summary.Errors.Add(Say($"Product '{row.NameEn}': category '{row.CategorySlug}' could not be resolved.", $"المنتج «{row.NameEn}»: تعذّر تحديد الفئة «{row.CategorySlug}»."));
+                        summary.FailedSince(planRow, summary.Errors.Count - 1);
                         continue;
                     }
 
@@ -443,6 +492,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 {
                     UpdateProduct(loaded[existingId], row, categoryId, additional, collections);
                     summary.Updated++;
+                    summary.Set(planRow, CatalogImportOutcome.Updated, loaded[existingId].ParentSku ?? CatalogProductLookup.ShortCode(existingId), existingId);
                     continue;
                 }
 
@@ -461,6 +511,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 catalogDb.Products.Add(product);
                 MapProduct(row, product.Id);
                 summary.Created++;
+                summary.Set(planRow, CatalogImportOutcome.Created, product.ParentSku ?? CatalogProductLookup.ShortCode(product.Id), product.Id);
             }
 
             await catalogDb.SaveChangesAsync(cancellationToken);
@@ -504,7 +555,8 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 if (planRow.Status == CatalogImportRowStatus.Invalid)
                 {
                     summary.Failed++;
-                    summary.Errors.Add($"Code for '{row.VariantSku}': {string.Join(' ', planRow.Errors)}");
+                    summary.Set(planRow, CatalogImportOutcome.Failed, null, null, [.. planRow.Errors]);
+                    summary.Errors.Add(Say($"Code for '{row.VariantSku}': {string.Join(' ', planRow.Errors)}", $"كود للخيار «{row.VariantSku}»: {string.Join(' ', planRow.Errors)}"));
                     continue;
                 }
 
@@ -512,13 +564,15 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 {
                     // A digital code's value is its identity: the same code can't be stocked twice, whatever the strategy.
                     summary.Skipped++;
+                    summary.Left(planRow, row.VariantSku);
                     continue;
                 }
 
                 if (!skuToVariantId.TryGetValue(row.VariantSku, out var variantId))
                 {
                     summary.Failed++;
-                    summary.Errors.Add($"Code for '{row.VariantSku}': variant could not be resolved.");
+                    summary.Errors.Add(Say($"Code for '{row.VariantSku}': variant could not be resolved.", $"كود للخيار «{row.VariantSku}»: تعذّر تحديد الخيار."));
+                    summary.FailedSince(planRow, summary.Errors.Count - 1);
                     continue;
                 }
 
@@ -536,6 +590,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 catalogDb.DigitalInventoryCodes.Add(code);
                 batch.RecordImport(1);
                 summary.Created++;
+                summary.Set(planRow, CatalogImportOutcome.Created, row.VariantSku);
             }
 
             await catalogDb.SaveChangesAsync(cancellationToken);
@@ -563,8 +618,9 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 if (!supplierIdByCode.TryGetValue(row.SupplierCode, out var supplierId)
                     || ProductId(row.ProductImportKey) is not { } productId)
                 {
-                    summary.Errors.Add($"Supplier mapping for '{row.ExternalProductId}': supplier or product not found — skipped.");
+                    summary.Errors.Add(Say($"Supplier mapping for '{row.ExternalProductId}': supplier or product not found — skipped.", $"ربط المورد «{row.ExternalProductId}»: المورد أو المنتج غير موجود، لذلك تم تخطيه."));
                     summary.Skipped++;
+                    summary.Set(planRow, CatalogImportOutcome.Skipped, null, null, summary.Errors[^1]);
                     continue;
                 }
 
@@ -572,6 +628,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     supplierId, productId, row.ExternalProductId, row.ExternalSku, null, row.BuyingPrice, row.Currency, row.Priority);
                 suppliersDb.SupplierProductMappings.Add(mapping);
                 summary.Created++;
+                summary.Set(planRow, CatalogImportOutcome.Created, row.ExternalProductId, productId);
             }
 
             operation.Pending.AddRange(await CatalogChangeCapture.CollectAsync((DbContext)suppliersDb, catalogDb, cancellationToken));
@@ -646,11 +703,22 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
     private async Task ApplyFilterListsAsync(FilterListPlan plan, ImportRunSummary summary, string? userId, CancellationToken cancellationToken)
     {
-        FailInvalid(plan.Rows, r => $"Row {r.RowNumber} ({r.Label})", summary);
+        FailInvalid(plan.Rows, r => Say($"Row {r.RowNumber} ({r.Label})", $"صف {r.RowNumber} ({r.Label})"), summary);
         summary.Created += plan.Rows.Count(r => r.Status == CatalogImportRowStatus.New);
         summary.Updated += plan.Rows.Count(r => r.Status == CatalogImportRowStatus.Updated);
         summary.Removed += plan.Rows.Count(r => r.Status == CatalogImportRowStatus.Removed);
         summary.Skipped += plan.Rows.Count(r => r.Status == CatalogImportRowStatus.Duplicate);
+        foreach (var row in plan.Rows.Where(r => r.Status != CatalogImportRowStatus.Invalid))
+        {
+            summary.Set(row, row.Status switch
+            {
+                CatalogImportRowStatus.New => CatalogImportOutcome.Created,
+                CatalogImportRowStatus.Updated => CatalogImportOutcome.Updated,
+                CatalogImportRowStatus.Removed => CatalogImportOutcome.Removed,
+                _ => CatalogImportOutcome.Unchanged,
+            }, row.Row.Label);
+        }
+
         foreach (var change in plan.Lists)
         {
             await SaveFilterListAsync(change.CategoryId, change.List ?? [], userId, cancellationToken);
@@ -664,6 +732,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
         foreach (var row in rows.Where(r => r.Status == CatalogImportRowStatus.Invalid))
         {
             summary.Failed++;
+            summary.Set(row, CatalogImportOutcome.Failed, null, null, [.. row.Errors]);
             summary.Errors.Add($"{label(row.Row)}: {string.Join(' ', row.Errors)}");
         }
     }
@@ -732,8 +801,17 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
     private void ApplyOptionGroups(CatalogImportPlan plan, Func<string, Guid?> productId, ImportOptionBook book, ImportRunSummary summary)
     {
-        FailInvalid(plan.OptionGroups, r => $"Variant group '{r.Key}'", summary);
-        FailInvalid(plan.Options, r => $"Variant option '{r.Value}'", summary);
+        FailInvalid(plan.OptionGroups, r => Say($"Variant group '{r.Key}'", $"مجموعة الخيارات «{r.Key}»"), summary);
+        FailInvalid(plan.Options, r => Say($"Variant option '{r.Value}'", $"القيمة «{r.Value}»"), summary);
+
+        void Settle(object planRow, CatalogImportRowStatus status, string name, Guid product) => summary.Set(
+            planRow,
+            status switch
+            {
+                CatalogImportRowStatus.New => CatalogImportOutcome.Created,
+                CatalogImportRowStatus.Updated => CatalogImportOutcome.Updated,
+                _ => CatalogImportOutcome.Unchanged,
+            }, name, product);
 
         // A conditional group needs the option that reveals it, and an option needs its group, so the two are taken in turns
         // until neither moves any more.
@@ -762,6 +840,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                         summary.Updated++;
                     }
 
+                    Settle(planRow, planRow.Status, row.Key, product);
                     return true;
                 }
 
@@ -786,6 +865,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     summary.NewVariantGroups.Add($"{name} ({row.Key})");
                 }
 
+                Settle(planRow, planRow.Status, row.Key, product);
                 return true;
             });
 
@@ -803,6 +883,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     catalogDb.Attach(existing);
                     existing.Update(string.IsNullOrWhiteSpace(row.Label) ? existing.Label : row.Label, row.SortOrder ?? existing.SortOrder, existing.DescriptionHtml, row.LabelAr);
                     summary.Updated++;
+                    Settle(planRow, planRow.Status, row.Value, product);
                     return true;
                 }
 
@@ -812,6 +893,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
                     AddOption(named[0].Id, row.Value, row.Label, row.IsDerived ? null : row.SortOrder, row.LabelAr, book, summary);
                 }
 
+                Settle(planRow, planRow.Status, row.Value, product);
                 return true;
             });
         }
@@ -820,13 +902,15 @@ internal sealed class ExecuteCatalogImportJobHandler(
         foreach (var stuck in groups)
         {
             summary.Failed++;
-            summary.Errors.Add($"Variant group '{stuck.Row.Key}': product or parent group could not be resolved.");
+            summary.Errors.Add(Say($"Variant group '{stuck.Row.Key}': product or parent group could not be resolved.", $"مجموعة الخيارات «{stuck.Row.Key}»: تعذّر تحديد المنتج أو المجموعة الأم."));
+            summary.FailedSince(stuck, summary.Errors.Count - 1);
         }
 
         foreach (var stuck in values)
         {
             summary.Failed++;
-            summary.Errors.Add($"Variant option '{stuck.Row.Value}': variant group '{stuck.Row.GroupKey}' could not be resolved.");
+            summary.Errors.Add(Say($"Variant option '{stuck.Row.Value}': variant group '{stuck.Row.GroupKey}' could not be resolved.", $"القيمة «{stuck.Row.Value}»: تعذّر تحديد مجموعة الخيارات «{stuck.Row.GroupKey}»."));
+            summary.FailedSince(stuck, summary.Errors.Count - 1);
         }
     }
 
@@ -854,7 +938,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
     {
         (await catalogDb.ProductVariants.AsNoTracking().Select(v => new { v.Id, v.Sku }).ToListAsync(cancellationToken))
             .ForEach(v => { skuToVariantId[v.Sku] = v.Id; takenSkus.Add(v.Sku); });
-        FailInvalid(rows, r => $"Variant '{r.Sku ?? $"row {r.RowNumber}"}'", summary);
+        FailInvalid(rows, r => Say($"Variant '{r.Sku ?? $"row {r.RowNumber}"}'", $"الخيار «{r.Sku ?? $"صف {r.RowNumber}"}»"), summary);
 
         static bool Writes(CatalogImportRowStatus status) =>
             status is CatalogImportRowStatus.Updated or CatalogImportRowStatus.Move or CatalogImportRowStatus.Replace;
@@ -872,13 +956,15 @@ internal sealed class ExecuteCatalogImportJobHandler(
             if (planRow.Status is CatalogImportRowStatus.Skip or CatalogImportRowStatus.Duplicate)
             {
                 summary.Skipped++;
+                summary.Left(planRow, row.Sku, productId(row.ProductImportKey));
                 continue;
             }
 
             if (productId(row.ProductImportKey) is not { } product)
             {
                 summary.Failed++;
-                summary.Errors.Add($"Variant '{label}': product '{row.ProductImportKey}' could not be resolved.");
+                summary.Errors.Add(Say($"Variant '{label}': product '{row.ProductImportKey}' could not be resolved.", $"الخيار «{label}»: تعذّر تحديد المنتج «{row.ProductImportKey}»."));
+                summary.FailedSince(planRow, summary.Errors.Count - 1);
                 continue;
             }
 
@@ -887,10 +973,11 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 var variant = loaded[planRow.ExistingId!.Value];
                 var before = variant.SelectedOptions.Select(o => o.OptionId).ToList();
                 var moving = variant.ProductId != product;
-                var failedBefore = summary.Failed;
+                var (failedBefore, errorsBefore) = (summary.Failed, summary.Errors.Count);
                 var picked = Pick(product, row, book, summary);
                 if (summary.Failed > failedBefore)
                 {
+                    summary.FailedSince(planRow, errorsBefore);
                     continue; // never save a variant with only some of its options
                 }
 
@@ -904,6 +991,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
                     if (summary.Failed > failedBefore)
                     {
+                        summary.FailedSince(planRow, errorsBefore);
                         continue;
                     }
 
@@ -945,6 +1033,12 @@ internal sealed class ExecuteCatalogImportJobHandler(
 
                 ApplyContent(variant, row, categories, collections);
                 ApplyRequestedVariantStatus(variant, row.Status);
+                summary.Set(planRow, planRow.Status switch
+                {
+                    CatalogImportRowStatus.Move => CatalogImportOutcome.Moved,
+                    CatalogImportRowStatus.Replace => CatalogImportOutcome.Replaced,
+                    _ => CatalogImportOutcome.Updated,
+                }, variant.Sku, product);
                 if (planRow.Status == CatalogImportRowStatus.Updated)
                 {
                     summary.Updated++;
@@ -953,10 +1047,11 @@ internal sealed class ExecuteCatalogImportJobHandler(
                 continue;
             }
 
-            var failedCount = summary.Failed;
+            var (failedCount, errorCount) = (summary.Failed, summary.Errors.Count);
             var pickedOptions = Pick(product, row, book, summary);
             if (summary.Failed > failedCount)
             {
+                summary.FailedSince(planRow, errorCount);
                 continue;
             }
 
@@ -985,6 +1080,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
             }
 
             summary.Created++;
+            summary.Set(planRow, CatalogImportOutcome.Created, created.Sku, product);
         }
     }
 
@@ -1104,7 +1200,7 @@ internal sealed class ExecuteCatalogImportJobHandler(
         foreach (var (group, value) in waiting)
         {
             summary.Failed++;
-            summary.Errors.Add($"Variant option '{group}={value}': the option that reveals '{group}' is not chosen.");
+            summary.Errors.Add(Say($"Variant option '{group}={value}': the option that reveals '{group}' is not chosen.", $"القيمة «{group}={value}»: لم تُختر القيمة التي تُظهر «{group}»."));
         }
 
         return picked;
@@ -1139,6 +1235,21 @@ internal sealed class ExecuteCatalogImportJobHandler(
         summary.Skipped += result.Skipped;
         summary.Failed += result.Errors.Count;
         summary.Errors.AddRange(result.Errors);
+        foreach (var row in prices)
+        {
+            if (row.Status == CatalogImportRowStatus.Duplicate)
+            {
+                summary.Left(row, row.Row.Sku);
+            }
+            else if (result.Products.TryGetValue(row, out var product))
+            {
+                summary.Set(row, CatalogImportOutcome.Updated, row.Row.Sku, product);
+            }
+            else
+            {
+                summary.Set(row, CatalogImportOutcome.Failed, null, null, row.Errors.Count > 0 ? [.. row.Errors] : [Say("The variant was not found.", "الخيار غير موجود.")]);
+            }
+        }
     }
 
     /// <summary>
@@ -1193,5 +1304,28 @@ internal sealed class ExecuteCatalogImportJobHandler(
         public List<string> Errors { get; } = [];
         public List<string> NewVariantGroups { get; } = [];
         public List<VariantMove> Moves { get; } = [];
+
+        private readonly Dictionary<object, (CatalogImportOutcome Outcome, string? Reference, Guid? ProductId, string[] Messages)> _outcomes =
+            new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>What was done for a row of the plan, noted where it was done.</summary>
+        public void Set(object planRow, CatalogImportOutcome outcome, string? reference, Guid? productId = null, params string[] messages) =>
+            _outcomes[planRow] = (outcome, reference, productId, messages);
+
+        /// <summary>A row nothing was done for, because it changes nothing or because the admin chose to leave existing records alone.</summary>
+        public void Left<TRow>(CatalogImportPlanRow<TRow> planRow, string? reference, Guid? productId = null) =>
+            Set(planRow, planRow.Status == CatalogImportRowStatus.Skip ? CatalogImportOutcome.Skipped : CatalogImportOutcome.Unchanged, reference, productId);
+
+        /// <summary>A row that turned out to be impossible, for the reasons added after <paramref name="errorsBefore"/>.</summary>
+        public void FailedSince(object planRow, int errorsBefore) =>
+            Set(planRow, CatalogImportOutcome.Failed, null, null, [.. Errors.Skip(errorsBefore)]);
+
+        /// <summary>One line for every row of the file, and one for a group or value read out of a row when it failed. A row nobody came to belongs to a part this import left out.</summary>
+        public List<CatalogImportRowOutcome> Rows(CatalogImportPlan plan) =>
+            CatalogImportMatcher.Lines(plan).Select(l =>
+            {
+                var (outcome, reference, productId, messages) = _outcomes.TryGetValue(l.PlanRow, out var known) ? known : (CatalogImportOutcome.NotIncluded, null, null, []);
+                return (l.Derived, Row: new CatalogImportRowOutcome(l.Result.RowNumber, l.Result.EntityType, l.Result.Label, outcome, reference, productId, messages));
+            }).Where(l => !l.Derived || l.Row.Outcome == CatalogImportOutcome.Failed).Select(l => l.Row).ToList();
     }
 }

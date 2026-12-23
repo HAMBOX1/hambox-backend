@@ -18,6 +18,9 @@ public sealed class CatalogPackageJob : AggregateRoot, IAuditable
     {
     }
 
+    /// <summary>The room the database has for <see cref="ErrorMessage"/>. A longer one would keep the failure itself from being saved.</summary>
+    public const int MaxErrorLength = 2000;
+
     private CatalogPackageJob(
         Guid id,
         CatalogPackageDirection direction,
@@ -108,6 +111,6 @@ public sealed class CatalogPackageJob : AggregateRoot, IAuditable
     public void MarkFailed(string errorMessage)
     {
         Status = CatalogPackageJobStatus.Failed;
-        ErrorMessage = errorMessage;
+        ErrorMessage = errorMessage.Length > MaxErrorLength ? errorMessage[..(MaxErrorLength - 1)] + "…" : errorMessage;
     }
 }

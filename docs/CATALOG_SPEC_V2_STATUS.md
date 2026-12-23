@@ -14,20 +14,20 @@ nothing here is deployed until it says so.
 | 3 | No silent partial import; explicit approval | Done |
 | 3 | Unchanged re-import is a no-op; 10,000 rows | Done |
 | 3 | A product is never identified by its name alone; a copy ("Rename") obeys the rules of a new product; a skipped row has no effect | Done |
-| 3 | Return the persisted SKU and an outcome per row in the import result | Not started (counts, errors and new groups are returned) |
+| 3 | Return the persisted SKU and an outcome per row in the import result | Done, not deployed. See CATALOG_IMPORT_UPDATE_RULES.md |
 | 3 | Conditional option groups, same value in two groups, labels round trip | Done |
 | 2 | Move variants to a new or existing parent through Excel, keeping codes, prices, instructions, supplier links and carts | Done |
 | 2 | A name typed on a Variant row counts when `OwnFields` lists it; otherwise the import says it was not saved | Done, deployed 2026-12-22 |
 | 2 | Variant's own names, descriptions, main picture, categories, internal categories, filters and limits; inherit, override, inherit again (dialog, Excel, Bulk Edit) | Mostly done, deployed 2026-12-22. See CATALOG_VARIANTS.md. Missing: a gallery per variant, own promotions, showing the affected variants before a product is edited |
 | 2 | Detach / Attach / Move / Split / Consolidate with preview, collisions, one history entry and undo; old links lead to the new product | Done, deployed 2026-12-22 |
 | 4 | Bulk Edit for Products and Variants with preview | Mostly done, deployed 2026-12-22. See CATALOG_BULK_EDIT.md. Variants' own names, descriptions, categories, filters and limits, and inheriting them again: done with section 2, deployed 2026-12-22. Missing: images, supplier links, promotions, restoring an archived variant as a draft |
-| 4 | Change History, Import History, undo and restore | Mostly done, deployed 2026-12-22. See CATALOG_CHANGE_HISTORY.md. Missing: supplier links edited by hand, a history link on the filter and internal category pages, comparing the previous and current workbook |
+| 4 | Change History, Import History, undo and restore | Mostly done, deployed 2026-12-22. See CATALOG_CHANGE_HISTORY.md. Missing: supplier links edited by hand, comparing the previous and current workbook |
 | 3 | Warn when a sheet has a column that is not used (a price column in the Products sheet is ignored; prices go in the Pricing sheet) | Done for the client's sheets, deployed 2026-12-22 |
-| 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Mostly done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md. A category's products do not include those of its sub-categories. Missing: sale, compare-at and dates are read-only in the prices list (change them with Bulk Edit or Excel); no currency or pricing mode column; the two category pages export everything, not a selection; sort order by dragging or Excel only; wizard and row messages in English |
-| 6 | Filter Lists & Order Excel round trip, variants' filter values and purchase limits in Excel | Done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md. Error messages of the import are in English |
+| 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Mostly done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md. A category's products do not include those of its sub-categories. Missing: sale, compare-at and dates are read-only in the prices list (change them with Bulk Edit or Excel); no currency or pricing mode column; sort order by dragging or Excel only |
+| 6 | Filter Lists & Order Excel round trip, variants' filter values and purchase limits in Excel | Done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md |
 | 7–8 | Storefront filter logic and experience: several categories, same-variant matching, counts, phone panel, shareable address, admin preview | Mostly done, deployed 2026-12-23. See CATALOG_STOREFRONT_FILTERS.md. An empty public category can be shown on purpose (section 9). Missing: real filter lists are still to be entered: with no default list, All Items shows every filter that has products |
 | 9 | Hybrid 03 navigation: three tabs, View all, brands A–Z, icons, banners, schedule, preview, undo; showing an empty category on purpose | Done, deployed 2026-12-23. See CATALOG_STORE_MENU.md. The admin still has to load the approved menu, link what was not recognised and save. Missing: logos beside brands (filter values have no picture) |
-| all | Arabic text for the import wizard and its messages | Not started |
+| all | Arabic text for the import wizard and its messages | Done, not deployed: wizard, export page, import jobs, row errors, warnings, results and refused requests |
 
 ## Appendix A acceptance tests (catalog engine)
 
