@@ -35,7 +35,8 @@ someone else saved in between it is refused (409). Each item that is not shown s
 Every save is one entry in the change history and can be undone, also after a linked category is gone.
 
 "Load the approved menu" fills the page with the approved tree and links an item only when exactly one category clearly has its
-name. The rest stay without a link, hidden and marked. Nothing is created and nothing is saved until Save is pressed.
+name or one of the names listed for it in `ApprovedStoreMenu.cs`, which include those of the live store (87 of 133 on 2026-12-23).
+The brands list takes the filter `brand`, `brands` or `brand-service`. The rest stay without a link, hidden and marked. Nothing is created and nothing is saved until Save is pressed.
 
 ## Deploying
 
