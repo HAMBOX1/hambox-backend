@@ -69,6 +69,11 @@ internal sealed class UpdateCategoryCommandHandler : IRequestHandler<UpdateCateg
             category.SetDraft(isDraft);
         }
 
+        if (request.ShowWhenEmpty is { } showWhenEmpty)
+        {
+            category.SetShowWhenEmpty(showWhenEmpty);
+        }
+
         if (request.DescriptionAr is not null)
         {
             category.SetDescriptionAr(request.DescriptionAr);

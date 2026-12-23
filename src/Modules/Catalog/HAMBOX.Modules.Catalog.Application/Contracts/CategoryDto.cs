@@ -20,4 +20,5 @@ public sealed record CategoryDto(
     string? DescriptionHtml = null,
     string? IconUrl = null,
     bool IsDraft = false,
-    string? DescriptionAr = null);
+    string? DescriptionAr = null,
+    bool ShowWhenEmpty = false);

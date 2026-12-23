@@ -21,12 +21,12 @@ nothing here is deployed until it says so.
 | 2 | Variant's own names, descriptions, main picture, categories, internal categories, filters and limits; inherit, override, inherit again (dialog, Excel, Bulk Edit) | Mostly done, deployed 2026-12-22. See CATALOG_VARIANTS.md. Missing: a gallery per variant, own promotions, showing the affected variants before a product is edited |
 | 2 | Detach / Attach / Move / Split / Consolidate with preview, collisions, one history entry and undo; old links lead to the new product | Done, deployed 2026-12-22 |
 | 4 | Bulk Edit for Products and Variants with preview | Mostly done, deployed 2026-12-22. See CATALOG_BULK_EDIT.md. Variants' own names, descriptions, categories, filters and limits, and inheriting them again: done with section 2, deployed 2026-12-22. Missing: images, supplier links, promotions, restoring an archived variant as a draft |
-| 4 | Change History, Import History, undo and restore | Mostly done, deployed 2026-12-22. See CATALOG_CHANGE_HISTORY.md. Missing: supplier links edited by hand, navigation (no stored settings yet), a history link on the filter and internal category pages, comparing the previous and current workbook |
+| 4 | Change History, Import History, undo and restore | Mostly done, deployed 2026-12-22. See CATALOG_CHANGE_HISTORY.md. Missing: supplier links edited by hand, a history link on the filter and internal category pages, comparing the previous and current workbook |
 | 3 | Warn when a sheet has a column that is not used (a price column in the Products sheet is ignored; prices go in the Pricing sheet) | Done for the client's sheets, deployed 2026-12-22 |
 | 5 | Category / internal category / pricing round trips, page buttons, View Products, colour and sort order | Mostly done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md. A category's products do not include those of its sub-categories. Missing: sale, compare-at and dates are read-only in the prices list (change them with Bulk Edit or Excel); no currency or pricing mode column; the two category pages export everything, not a selection; sort order by dragging or Excel only; wizard and row messages in English |
 | 6 | Filter Lists & Order Excel round trip, variants' filter values and purchase limits in Excel | Done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md. Error messages of the import are in English |
-| 7–8 | Storefront filter logic and experience: several categories, same-variant matching, counts, phone panel, shareable address, admin preview | Mostly done, deployed 2026-12-23. See CATALOG_STOREFRONT_FILTERS.md. Missing: showing an empty public category on purpose (with section 9); real filter lists are still to be entered: with no default list, All Items shows every filter that has products |
-| 9 | Hybrid 03 navigation | Not started |
+| 7–8 | Storefront filter logic and experience: several categories, same-variant matching, counts, phone panel, shareable address, admin preview | Mostly done, deployed 2026-12-23. See CATALOG_STOREFRONT_FILTERS.md. An empty public category can be shown on purpose (section 9). Missing: real filter lists are still to be entered: with no default list, All Items shows every filter that has products |
+| 9 | Hybrid 03 navigation: three tabs, View all, brands A–Z, icons, banners, schedule, preview, undo; showing an empty category on purpose | Done, not deployed yet. See CATALOG_STORE_MENU.md. The admin still has to load the approved menu, link what was not recognised and save. Missing: logos beside brands (filter values have no picture) |
 | all | Arabic text for the import wizard and its messages | Not started |
 
 ## Appendix A acceptance tests (catalog engine)
@@ -47,4 +47,4 @@ Tests are in `tests/HAMBOX.IntegrationTests/Catalog/CatalogImportExecutionTests.
 | 12 | 10,000 rows | `TenThousandRows_ImportAndReimport` (create, unchanged, update) |
 
 Appendix B (filter configuration): lists, order, names, conditions and values can be imported (section 6); the storefront logic is
-done (sections 7–8, `StorefrontFilterTests`); entering the real configuration is not. Appendix D (navigation): not started.
+done (sections 7–8, `StorefrontFilterTests`); entering the real configuration is not. Appendix D (navigation): done (`StoreMenuTests`, `store-menu.component.spec.ts`).

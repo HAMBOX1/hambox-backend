@@ -91,6 +91,8 @@ public interface ICatalogDbContext
     DbSet<HAMBOX.Modules.Catalog.Domain.Filters.ProductFilterValue> ProductFilterValues { get; }
     DbSet<HAMBOX.Modules.Catalog.Domain.Filters.FilterImportLog> FilterImportLogs { get; }
     DbSet<HAMBOX.Modules.Catalog.Domain.Filters.FilterListHistory> FilterListHistories { get; }
+    /// <summary>The store's menu.</summary>
+    DbSet<HAMBOX.Modules.Catalog.Domain.Navigation.StoreMenuItem> StoreMenuItems { get; }
     DbSet<InventoryReservation> InventoryReservations { get; }
     DbSet<InventoryAuditLog> InventoryAuditLogs { get; }
     DbSet<SearchQueryLog> SearchQueryLogs { get; }

@@ -11,6 +11,7 @@ namespace HAMBOX.Modules.Catalog.Application.Features.Products.Storefront;
 /// <summary>Everything a customer has chosen on the products page.</summary>
 /// <param name="CategoryIds">Any of these, each with all below it. A chosen category narrows a chosen one above it.</param>
 /// <param name="Section">One of the store's top tabs: games, gift-cards, subscriptions or deals.</param>
+/// <param name="Pinned">Filters a menu link came with (a brand, say): they stay for as long as they are chosen, also where the filter list has no such filter.</param>
 public sealed record StorefrontSelection(
     string? SearchTerm = null,
     IReadOnlyCollection<Guid>? CategoryIds = null,
@@ -18,7 +19,8 @@ public sealed record StorefrontSelection(
     decimal? MinPrice = null,
     decimal? MaxPrice = null,
     bool InStockOnly = false,
-    string? Section = null);
+    string? Section = null,
+    IReadOnlyCollection<string>? Pinned = null);
 
 /// <summary>
 /// Which filters apply where the customer is, and what is left of their choices there. The product list, the filter panel and the
@@ -105,6 +107,19 @@ internal sealed class StorefrontFilterContext
         }
 
         offered.RemoveAll(o => withheld.Contains(o.Key));
+        var asked = (selection.Attributes ?? new Dictionary<string, IReadOnlyList<string>>()).Keys.Select(k => k.Trim().ToLowerInvariant()).ToHashSet();
+        foreach (var key in (selection.Pinned ?? []).Select(k => k.Trim().ToLowerInvariant()).Distinct().Where(k => asked.Contains(k) && !withheld.Contains(k)))
+        {
+            var at = offered.FindIndex(o => o.Key == key);
+            if (at < 0)
+            {
+                offered.Add(new OfferedFilter(key, null, [null]));
+            }
+            else
+            {
+                offered[at] = offered[at] with { Conditions = [null] };
+            }
+        }
 
         var context = new StorefrontFilterContext(db, selection, scope, offered, offerAll, definitions);
         await context.SettleAsync(purchasable, cancellationToken);

@@ -233,6 +233,34 @@ public sealed class StorefrontFilterTests(CatalogImportHarness harness) : IClass
         Assert.Equal(5, (await FoundAsync(closed)).Length);
     }
 
+    // ---------- filters a menu link comes with ----------
+
+    [Fact]
+    public async Task AFilterFromTheMenu_WorksWhereTheListHasNoSuchFilter_AndGoesWhenItIsCleared()
+    {
+        // The default list has the region only; without the pin the choice is dropped and everything is shown.
+        var link = new StorefrontSelection(Attributes: Pick(("genre", "racing")), Pinned: ["Genre"]);
+        Assert.Equal(["Forza"], await FoundAsync(link));
+        var panel = await PanelAsync(link);
+        Assert.Equal(["region", "genre"], Keys(panel)); // there to be widened or cleared
+        Assert.Equal("Action=3, Racing=1", Show(panel, "genre"));
+
+        Assert.Equal(["region"], Keys(await PanelAsync(link with { Attributes = null })));
+        Assert.True((await FoundAsync(link with { Attributes = null })).Length > 5);
+    }
+
+    [Fact]
+    public async Task AFilterFromTheMenu_WorksInACategoryWhoseOwnListLacksIt_OrHidesItBehindACondition()
+    {
+        Assert.Equal(["Halo Pack"], await FoundAsync(new(CategoryIds: In("Xbox DLC"), Attributes: Pick(("genre", "action")), Pinned: ["genre"])));
+        Assert.Equal(["Spider-Man"], await FoundAsync(new(CategoryIds: In("PlayStation"), Attributes: Pick(("region", "eu")), Pinned: ["region"])));
+        Assert.Equal(["Core"], await FoundAsync(new(CategoryIds: In("Xbox"), Attributes: Pick(("duration", "3-months")), Pinned: ["duration"])));
+
+        // It still goes where nothing at all uses it.
+        var gone = await PanelAsync(new(CategoryIds: In("PlayStation"), Attributes: Pick(("duration", "3-months")), Pinned: ["duration"]));
+        Assert.Empty(gone.AppliedAttributes);
+    }
+
     // ---------- counts ----------
 
     [Fact]

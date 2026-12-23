@@ -68,6 +68,9 @@ public sealed class Category : AggregateRoot, IAuditable, ISoftDeletable
 
     public string? DescriptionAr { get; private set; }
 
+    /// <summary>Customers normally do not see a category with nothing on sale; this shows it anyway. It never shows an unpublished product or an inactive category.</summary>
+    public bool ShowWhenEmpty { get; private set; }
+
     /// <summary>
     /// Gets the display order among sibling categories (same <see cref="ParentId"/>).
     /// </summary>
@@ -209,6 +212,8 @@ public sealed class Category : AggregateRoot, IAuditable, ISoftDeletable
 
         IsDraft = isDraft;
     }
+
+    public void SetShowWhenEmpty(bool show) => ShowWhenEmpty = show;
 
     /// <summary>Sets (or clears, with null) the small card icon.</summary>
     public void SetIcon(string? iconUrl)
