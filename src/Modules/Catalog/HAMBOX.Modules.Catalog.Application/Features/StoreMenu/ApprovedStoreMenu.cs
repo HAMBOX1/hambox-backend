@@ -11,7 +11,7 @@ namespace HAMBOX.Modules.Catalog.Application.Features.StoreMenu;
 /// </summary>
 internal static class ApprovedStoreMenu
 {
-    /// <summary>Two spaces per level: English | Arabic | other names its category may go by.</summary>
+    /// <summary>Two spaces per level: English | Arabic | the names its category may go by, its own included where that alone says it.</summary>
     private const string Tree = """
         # categories
         Platforms | المنصات | > platforms
@@ -20,49 +20,49 @@ internal static class ApprovedStoreMenu
             PlayStation | بلايستيشن | PlayStation Gift Cards; PSN Gift Cards; PlayStation Cards
             Xbox | إكس بوكس | Xbox Gift Cards; Xbox Cards
             Steam | ستيم | Steam Gift Cards; Steam Wallet Cards; Steam Wallet
-            Nintendo | نينتندو | Nintendo Gift Cards; Nintendo eShop Cards; eShop Cards
-            Razer Gold | ريزر جولد | Razer Gold Gift Cards
-          Shopping & Retail | التسوق | Shopping Gift Cards; Shopping
-            Amazon | أمازون | Amazon Gift Cards
-            Carrefour | كارفور | Carrefour Gift Cards
-            noon | نون | noon Gift Cards
-          App Stores | متاجر التطبيقات | App Store Gift Cards
-            Apple & iTunes | آبل وآيتونز | Apple Gift Cards; iTunes Gift Cards; Apple
-            Google Play | جوجل بلاي | Google Play Gift Cards
+            Nintendo | نينتندو | Nintendo Gift Cards; Nintendo eShop Cards; eShop Cards; Nintendo eShop Gift Cards
+            Razer Gold | ريزر جولد | Razer Gold Gift Cards; Razer Gold
+          Shopping & Retail | التسوق | Shopping Gift Cards; Shopping; Shopping & Retail
+            Amazon | أمازون | Amazon Gift Cards; Amazon
+            Carrefour | كارفور | Carrefour Gift Cards; Carrefour
+            noon | نون | noon Gift Cards; noon
+          App Stores | متاجر التطبيقات | App Store Gift Cards; App Stores
+            Apple & iTunes | آبل وآيتونز | Apple Gift Cards; iTunes Gift Cards; Apple; Apple & iTunes
+            Google Play | جوجل بلاي | Google Play Gift Cards; Google Play
           Entertainment | الترفيه | Entertainment Gift Cards
-            Netflix | نتفليكس | Netflix Gift Cards
-            Spotify | سبوتيفاي | Spotify Gift Cards
+            Netflix | نتفليكس | Netflix Gift Cards; Netflix
+            Spotify | سبوتيفاي | Spotify Gift Cards; Spotify
           Food & Delivery | الطعام والتوصيل | Food Gift Cards
           Fashion & Beauty | الموضة والجمال | Fashion Gift Cards
-          Home & Electronics | المنزل والإلكترونيات | Electronics Gift Cards
+          Home & Electronics | المنزل والإلكترونيات | Electronics Gift Cards; Electronics
           Travel & Experiences | السفر والتجارب | Travel Gift Cards
           Sports & Fitness | الرياضة واللياقة | Sports Gift Cards
           Books & Ebooks | الكتب | Books Gift Cards
         Subscriptions | الاشتراكات
           Gaming Subscriptions | اشتراكات الألعاب
             PS Plus | بلايستيشن بلس | PlayStation Plus; PS Plus Subscriptions
-            Xbox Game Pass | إكس بوكس جيم باس | Game Pass
-            EA Play | إي إيه بلاي
-            Nintendo Switch Online | نينتندو سويتش أونلاين | Switch Online
-          Streaming & TV | البث والتلفزيون | Streaming; Streaming Subscriptions
-            Netflix | نتفليكس | Netflix Subscriptions
-            YouTube Premium | يوتيوب بريميوم
-            Shahid | شاهد | Shahid VIP
-          Music | الموسيقى | Music Subscriptions
-            Spotify | سبوتيفاي | Spotify Premium; Spotify Subscriptions
-            Anghami | أنغامي | Anghami Plus
-          Social Apps | تطبيقات التواصل
+            Xbox Game Pass | إكس بوكس جيم باس | Game Pass; Xbox Game Pass
+            EA Play | إي إيه بلاي | EA Play
+            Nintendo Switch Online | نينتندو سويتش أونلاين | Switch Online; Nintendo Switch Online
+          Streaming & TV | البث والتلفزيون | Streaming; Streaming Subscriptions; Entertainment & Streaming
+            Netflix | نتفليكس | Netflix Subscriptions; Netflix
+            YouTube Premium | يوتيوب بريميوم | YouTube Premium
+            Shahid | شاهد | Shahid VIP; Shahid
+          Music | الموسيقى | Music Subscriptions; Music & Audio
+            Spotify | سبوتيفاي | Spotify Premium; Spotify Subscriptions; Spotify
+            Anghami | أنغامي | Anghami Plus; Anghami
+          Social Apps | تطبيقات التواصل | Social & Communication
           Software & AI | البرامج والذكاء الاصطناعي | AI Subscriptions
-          Education & Learning | التعليم | Education
+          Education & Learning | التعليم | Education; Education & Learning
         Game Top-Ups & Coins | شحن الألعاب والعملات | Game Top-Ups; Top-Ups; Game Top Ups
           PUBG Mobile UC | شدات ببجي موبايل | PUBG UC; PUBG Mobile
             Redeem Codes | أكواد الشحن | PUBG Mobile UC Codes; PUBG UC Codes
             Direct Top-Up | شحن مباشر | PUBG Mobile Direct Top-Up
           Free Fire Diamonds | جواهر فري فاير | Free Fire
-          Fortnite V-Bucks | فورتنايت في باكس | V-Bucks
+          Fortnite V-Bucks | فورتنايت في باكس | V-Bucks; Fortnite V-Bucks
           Roblox Robux | روبلوكس روبوكس | Robux; Roblox
           Mobile Legends | موبايل ليجندز | Mobile Legends Diamonds
-          Valorant Points | نقاط فالورانت | Valorant
+          Valorant Points | نقاط فالورانت | Valorant; Valorant Points
           Apex Coins | عملات أبيكس | Apex Legends Coins
           All Mobile Game Top-Ups | شحن ألعاب الموبايل | Mobile Game Top-Ups; Mobile Top-Ups
           PC & Console Top-Ups | شحن ألعاب الكمبيوتر والأجهزة
@@ -83,9 +83,9 @@ internal static class ApprovedStoreMenu
             Video Editing | تحرير الفيديو
           Utilities | أدوات مساعدة
         Entertainment | الترفيه
-          Streaming & TV | البث والتلفزيون | Streaming; Streaming Subscriptions
-          Music & Audio | الموسيقى والصوتيات | Music
-          Social Apps | تطبيقات التواصل | Social Apps
+          Streaming & TV | البث والتلفزيون | Streaming; Streaming Subscriptions; Entertainment & Streaming
+          Music & Audio | الموسيقى والصوتيات | Music; Music & Audio
+          Social Apps | تطبيقات التواصل | Social Apps; Social & Communication
         Mobile Recharge & eSIM | شحن الموبايل وeSIM | Mobile Recharge and eSIM
           Mobile Recharge | شحن الرصيد
           Mobile Data | باقات الإنترنت
@@ -109,7 +109,7 @@ internal static class ApprovedStoreMenu
           Games | الألعاب | Xbox Games
           Gift Cards | بطاقات الهدايا | Xbox Gift Cards; Xbox Cards
           Game Pass | جيم باس | Xbox Game Pass
-          DLC & Game Currency | الإضافات وعملات الألعاب | Xbox DLC; DLC
+          DLC & Game Currency | الإضافات وعملات الألعاب | Xbox DLC; DLC; Xbox DLC & Add-ons
           Accounts | الحسابات | Xbox Accounts
         PC Gaming | ألعاب الكمبيوتر | PC; PC Games
           Steam | ستيم
@@ -127,7 +127,7 @@ internal static class ApprovedStoreMenu
           Other PC Platforms | منصات كمبيوتر أخرى
         Nintendo | نينتندو
           Games | الألعاب | Nintendo Games; Nintendo Switch Games
-          eShop Cards | بطاقات eShop | Nintendo eShop Cards; Nintendo Gift Cards
+          eShop Cards | بطاقات eShop | Nintendo eShop Cards; Nintendo Gift Cards; Nintendo eShop Gift Cards
           Switch Online | سويتش أونلاين | Nintendo Switch Online
           DLC & Add-ons | الإضافات | Nintendo DLC; DLC
         Multi-Platform Gaming | ألعاب متعددة المنصات | Multi-Platform
@@ -137,14 +137,14 @@ internal static class ApprovedStoreMenu
             UC Codes | أكواد UC | PUBG Mobile UC Codes; PUBG UC Codes
             Direct Top-Up | شحن مباشر | PUBG Mobile Direct Top-Up
           Free Fire | فري فاير
-            Diamonds | جواهر | Free Fire Diamonds
+            Diamonds | جواهر | Free Fire Diamonds; Garena Free Fire Diamonds
             Direct Top-Up | شحن مباشر | Free Fire Direct Top-Up
           Mobile Legends | موبايل ليجندز
             Diamonds | جواهر | Mobile Legends Diamonds
           Honor of Kings | هونور أوف كينجز
             Tokens | توكنز | Honor of Kings Tokens
           EA SPORTS FC Mobile | إي إيه سبورتس FC موبايل | FC Mobile
-            FC Points | نقاط FC | FC Mobile Points
+            FC Points | نقاط FC | FC Mobile Points; EA FC Mobile Points
           Other Mobile Games | ألعاب موبايل أخرى
         # brands
         Brands | البراندات | > brands
@@ -159,7 +159,7 @@ internal static class ApprovedStoreMenu
         var tree = await CategoryTree.LoadAsync(db, cancellationToken);
         var categories = (await db.Categories.AsNoTracking().Select(c => new { c.Id, c.NameEn, c.ParentId }).ToListAsync(cancellationToken))
             .Select(c => new Named(c.Id, Plain(c.NameEn), c.ParentId is null)).ToList();
-        var brandFilter = await db.FilterDefinitions.AsNoTracking().Where(f => f.Key == "brand" || f.Key == "brands").OrderBy(f => f.Key).Select(f => f.Key).FirstOrDefaultAsync(cancellationToken);
+        var brandFilter = await db.FilterDefinitions.AsNoTracking().Where(f => f.Key == "brand" || f.Key == "brands" || f.Key == "brand-service").OrderBy(f => f.Key).Select(f => f.Key).FirstOrDefaultAsync(cancellationToken);
 
         var items = new List<StoreMenuItem>();
         var above = new List<(StoreMenuItem Item, string Name)>();
@@ -214,8 +214,8 @@ internal static class ApprovedStoreMenu
                 return Only(named.Where(c => c.IsTop)) ?? Only(named) ?? Only(categories.Where(c => exact.Contains(c.Name)));
             }
 
-            // Elsewhere a short name could mean anything ("Games"), so only names that say it all count: "Xbox Games".
-            var full = exact.Append(Plain($"{above[^1].Name} {name}")).Where(n => n != Plain(name) || n.Contains(' ')).ToList();
+            // Elsewhere a short name could mean anything ("Games"), so only the listed names and the full one count: "Xbox Games".
+            var full = exact.Append(Plain($"{above[^1].Name} {name}")).ToList();
             return Only(categories.Where(c => full.Contains(c.Name)));
         }
 

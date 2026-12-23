@@ -396,4 +396,57 @@ public sealed class StoreMenuTests(CatalogImportHarness harness) : IClassFixture
         Assert.Equal("brand", At("brands", "Brands").Content.FilterKey);
         Assert.True((await TrySaveAsync(null, draft.Items.ToArray())).IsSuccess);
     }
+
+    [Fact]
+    public async Task TheApprovedMenu_KnowsTheNamesTheStoreAlreadyUses()
+    {
+        await using var db = harness.NewContext();
+        await using var undone = await db.Database.BeginTransactionAsync(); // the other tests share this catalog
+        var ids = new Dictionary<string, Guid>();
+        Guid Add(string name, Guid? parent = null)
+        {
+            var category = Category.Create(name, name, $"live-{ids.Count}", parent);
+            db.Add(category);
+            return ids[name] = category.Id;
+        }
+
+        Guid xbox = Add("Xbox"), nintendo = Add("Nintendo"), shops = Add("Shopping & Retail"), razer = Add("Razer"), fire = Add("Free Fire");
+        Add("Xbox DLC & Add-ons", xbox);
+        Add("Nintendo eShop Gift Cards", nintendo);
+        Add("Amazon", shops);
+        Add("Razer Gold", razer);
+        Add("Garena Free Fire Diamonds", fire);
+        Add("Entertainment & Streaming");
+        Add("Netflix", ids["Entertainment & Streaming"]);
+        Add("Spotify");
+        Add("Spotify Gift Cards"); // two that fit: the admin chooses
+        await db.FilterDefinitions.Where(f => f.Key == "brand").ExecuteUpdateAsync(set => set.SetProperty(f => f.Key, "brand-service"));
+        await db.SaveChangesAsync();
+
+        var draft = (await new GetApprovedStoreMenuQueryHandler(db).Handle(new(), default)).Value;
+        string? LinkOf(string path)
+        {
+            var labels = path.Split(" > ");
+            StoreMenuItemInput? at = null;
+            foreach (var label in labels[1..])
+            {
+                at = draft.Items.Single(i => i.Tab == labels[0] && i.ParentId == at?.Id && i.Content.LabelEn == label);
+            }
+
+            return ids.FirstOrDefault(c => c.Value == at!.Content.CategoryId).Key;
+        }
+
+        Assert.Equal("Shopping & Retail", LinkOf("categories > Gift Cards > Shopping & Retail"));
+        Assert.Equal("Amazon", LinkOf("categories > Gift Cards > Shopping & Retail > Amazon"));
+        Assert.Equal("Razer Gold", LinkOf("categories > Gift Cards > Gaming Gift Cards > Razer Gold"));
+        Assert.Equal("Nintendo eShop Gift Cards", LinkOf("categories > Gift Cards > Gaming Gift Cards > Nintendo")); // not the platform itself
+        Assert.Equal("Nintendo eShop Gift Cards", LinkOf("platforms > Nintendo > eShop Cards"));
+        Assert.Equal("Xbox DLC & Add-ons", LinkOf("platforms > Xbox > DLC & Game Currency"));
+        Assert.Equal("Garena Free Fire Diamonds", LinkOf("platforms > Mobile Gaming > Free Fire > Diamonds"));
+        Assert.Equal("Entertainment & Streaming", LinkOf("categories > Entertainment > Streaming & TV"));
+        Assert.Equal("Netflix", LinkOf("categories > Subscriptions > Streaming & TV > Netflix"));
+        Assert.Null(LinkOf("categories > Gift Cards > Entertainment > Spotify"));
+        Assert.Equal("Spotify", LinkOf("categories > Subscriptions > Music > Spotify"));
+        Assert.Equal("brand-service", draft.Items.Single(i => i.Tab == "brands").Content.FilterKey);
+    }
 }
