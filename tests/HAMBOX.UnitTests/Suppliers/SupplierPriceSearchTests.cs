@@ -194,6 +194,20 @@ public sealed class SupplierPriceSearchTests
     }
 
     [Fact]
+    public async Task A_near_name_is_shown_next_to_a_sure_answer_however_many_sure_ones_there_are()
+    {
+        var (search, _) = await CreateAsync(
+            Sells("A", [.. Enumerable.Range(0, 8).Select(i => Item("Steam 10 USD" + new string(' ', i), 9.5m + i))]),
+            Sells("B", Item("Steam 10 USD USA", 8.9m)));
+
+        var row = Assert.Single(await search.MatchAsync(["Steam 10 USD"]));
+
+        Assert.Equal(("Found", "A", 9.5m), (row.Status, row.Best!.SupplierName, row.Best.Price));
+        Assert.Equal(5, row.Others.Count);
+        Assert.Contains(row.Others, o => o.SupplierName == "B");
+    }
+
+    [Fact]
     public async Task A_row_says_which_suppliers_did_not_answer()
     {
         var broken = Sells("Broken");

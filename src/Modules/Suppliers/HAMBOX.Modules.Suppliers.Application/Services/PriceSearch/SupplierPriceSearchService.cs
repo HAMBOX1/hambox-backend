@@ -35,6 +35,7 @@ internal sealed class SupplierPriceSearchService(
     private const int PageSize = 100;
     private const int MaxNearOffers = 20;
     private const int MaxOthers = 5;
+    private const int MaxOthersOfTheSame = 3;
     private static readonly TimeSpan KeepAnswer = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan LeaveAlone = TimeSpan.FromMinutes(1);
 
@@ -93,11 +94,14 @@ internal sealed class SupplierPriceSearchService(
             var same = Rank(judged.Where(x => x.Match == SupplierMatch.Exact).Select(x => x.Offer));
             var near = Rank(judged.Where(x => x.Match == SupplierMatch.Review).Select(x => x.Offer));
 
+            // Near names are shown beside a sure answer too: one of them may be the same card, only cheaper and written differently.
+            var others = same.Skip(1).Take(MaxOthersOfTheSame).Concat(near).Concat(same.Skip(1 + MaxOthersOfTheSame)).Take(MaxOthers).ToList();
+
             rows.Add(new SupplierSheetMatchDto(
                 name,
                 same.Count > 0 ? "Found" : near.Count > 0 ? "Review" : "NotFound",
                 same.FirstOrDefault(),
-                same.Skip(1).Concat(same.Count > 0 ? [] : near).Take(MaxOthers).ToList(),
+                others,
                 answers.Where(a => a.Failed).Select(a => a.Source.Supplier.Name).ToList()));
         }
 
