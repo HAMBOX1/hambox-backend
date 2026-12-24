@@ -427,15 +427,17 @@ public sealed class BambooSupplierProviderTests
                         new { id = 1, name = "$10", minFaceValue = 10m, maxFaceValue = 10m, count = 5, price = new { min = 9.3m, max = 9.3m, currencyCode = "USD" } },
                         new { id = 2, name = "Any", minFaceValue = 1m, maxFaceValue = 500m, count = 5, price = new { min = 0.93m, max = 465m, currencyCode = "USD" } },
                         new { id = 3, name = "$20", minFaceValue = 20m, maxFaceValue = 20m, count = 5 },
+                        new { id = 4, name = "Any, one price", minFaceValue = 1m, maxFaceValue = 500m, count = 5, price = new { min = 0.93m, max = 0.93m, currencyCode = "USD" } },
                     },
                 },
             },
         })));
 
-        var synced = (await provider.GetAvailabilityAsync(new SupplierAvailabilityQuery(["1", "2", "3"]), CreateContext())).Items.ToDictionary(i => i.ExternalProductId);
+        var synced = (await provider.GetAvailabilityAsync(new SupplierAvailabilityQuery(["1", "2", "3", "4"]), CreateContext())).Items.ToDictionary(i => i.ExternalProductId);
         Assert.Equal((9.3m, "USD"), (synced["1"].UnitCost, synced["1"].CostCurrency));
         Assert.Null(synced["2"].UnitCost);
         Assert.Null(synced["3"].UnitCost);
+        Assert.Null(synced["4"].UnitCost);
 
         var found = (await provider.SearchCatalogAsync(new SupplierCatalogQuery("a", 1, 20), CreateContext())).Items.ToDictionary(i => i.ExternalProductId);
         Assert.Equal((SupplierPriceBasis.Cost, 9.3m, 10m), (found["1"].PriceBasis, found["1"].UnitCost, found["1"].MinFaceValue));
@@ -571,7 +573,7 @@ public sealed class BambooSupplierProviderTests
             }));
         });
 
-        var result = await provider.GetAvailabilityAsync(new SupplierAvailabilityQuery(["1", "2", "3"]), CreateContext());
+        var result = await provider.GetAvailabilityAsync(new SupplierAvailabilityQuery(["1", "2", "3", "4"]), CreateContext());
 
         Assert.True(result.IsSuccess);
         Assert.Equal(1, callCount); // one HTTP call resolved all three requested ids, not three separate calls
