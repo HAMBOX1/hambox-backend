@@ -58,6 +58,7 @@ internal sealed class SupplierPriceSearchService(
         var answers = await Task.WhenAll(ready.Select(s => AskAsync(s, term, items => items.Any(i => SupplierNameMatcher.ContainsAll(term, i)), cancellationToken)));
 
         var offers = new List<SupplierOfferDto>();
+        var near = new List<SupplierOfferDto>();
         var statuses = notReady
             .Select(s => new SupplierSearchStatusDto(s.Id, s.Name, "NotReady", 0, false,
                 Say("Its login details are not complete.", "بيانات الدخول الخاصة به غير مكتملة.")))
@@ -65,14 +66,17 @@ internal sealed class SupplierPriceSearchService(
         foreach (var answer in answers)
         {
             var hits = answer.Items.Where(i => SupplierNameMatcher.ContainsAll(term, i)).ToList();
-            var shown = hits.Count > 0 ? hits : answer.Items.Take(MaxNearOffers).ToList();
-            offers.AddRange(shown.Select(i => ToOffer(answer.Source.Supplier, i, rates)));
+            // Without a sure hit, what could still be it is listed after the sure ones. Another amount is another product, however cheap.
+            var shown = hits.Count > 0
+                ? hits
+                : answer.Items.Where(i => SupplierNameMatcher.Compare(term, i) != SupplierMatch.None).Take(MaxNearOffers).ToList();
+            (hits.Count > 0 ? offers : near).AddRange(shown.Select(i => ToOffer(answer.Source.Supplier, i, rates)));
             statuses.Add(new SupplierSearchStatusDto(
                 answer.Source.Supplier.Id, answer.Source.Supplier.Name, answer.Failed ? "Failed" : "Ok", shown.Count, answer.MayHaveMore,
                 answer.Failed ? Say("It did not answer. Try again in a minute.", "لم يرد. جرّب بعد دقيقة.") : null));
         }
 
-        return new SupplierPriceSearchDto(rates.BaseCurrency, Rank(offers), statuses.OrderBy(s => s.SupplierName, StringComparer.OrdinalIgnoreCase).ToList());
+        return new SupplierPriceSearchDto(rates.BaseCurrency, [.. Rank(offers), .. Rank(near)], statuses.OrderBy(s => s.SupplierName, StringComparer.OrdinalIgnoreCase).ToList());
     }
 
     public async Task<IReadOnlyList<SupplierSheetMatchDto>> MatchAsync(IReadOnlyList<string> names, CancellationToken cancellationToken = default)

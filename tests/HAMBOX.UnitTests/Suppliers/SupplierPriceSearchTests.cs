@@ -108,6 +108,17 @@ public sealed class SupplierPriceSearchTests
     }
 
     [Fact]
+    public async Task Another_amount_is_never_offered_as_a_cheaper_one_and_a_near_name_comes_last()
+    {
+        var (search, _) = await CreateAsync(
+            Sells("A", Item("Steam 20 USD", 18.7m)), Sells("B", Item("Steam 10 USD", 9m)), Sells("C", Item("Steam 20", 5m)));
+
+        var result = await search.SearchAsync("steam 20 usd");
+
+        Assert.Equal(["Steam 20 USD", "Steam 20"], result.Items.Select(i => i.Name));
+    }
+
+    [Fact]
     public async Task One_broken_or_slow_supplier_is_named_and_the_rest_still_answer()
     {
         var broken = Sells("Broken");
