@@ -40,4 +40,7 @@ public enum SupplierAuditAction
     MappingUpdated = 9,
     MappingDeleted = 10,
     AvailabilitySynced = 11,
+    LiveCostChanged = 12,
+    LiveCostAccepted = 13,
+    LiveCostUseChanged = 14,
 }

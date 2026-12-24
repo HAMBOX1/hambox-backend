@@ -14,6 +14,10 @@ internal sealed class SupplierProductAvailabilityConfiguration : IEntityTypeConf
         builder.Property(a => a.ExternalProductId).IsRequired().HasMaxLength(200);
         builder.Property(a => a.AvailabilityState).HasConversion<string>().HasMaxLength(20);
         builder.Property(a => a.LastErrorMessage).HasMaxLength(500);
+        builder.Property(a => a.LiveCost).HasColumnType("decimal(18,4)");
+        builder.Property(a => a.LiveCostCurrency).HasMaxLength(3);
+        builder.Property(a => a.PendingCost).HasColumnType("decimal(18,4)");
+        builder.Property(a => a.PendingCostCurrency).HasMaxLength(3);
         builder.Property(a => a.CreatedBy).HasMaxLength(128);
         builder.Property(a => a.ModifiedBy).HasMaxLength(128);
         builder.Property(a => a.RowVersion).IsRowVersion();

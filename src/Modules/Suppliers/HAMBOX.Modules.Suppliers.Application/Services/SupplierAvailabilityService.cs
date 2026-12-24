@@ -1,7 +1,10 @@
+using System.Text.Json;
 using HAMBOX.Modules.Suppliers.Application.Abstractions;
+using HAMBOX.Modules.Suppliers.Application.Options;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using DomainAvailabilityState = HAMBOX.Modules.Suppliers.Domain.Suppliers.SupplierAvailabilityState;
 using ProviderAvailabilityState = HAMBOX.Modules.Suppliers.Application.Abstractions.SupplierAvailabilityState;
 
@@ -15,6 +18,9 @@ namespace HAMBOX.Modules.Suppliers.Application.Services;
 internal sealed class SupplierAvailabilityService(
     ISuppliersDbContext db,
     ISupplierProviderRegistry providerRegistry,
+    ISupplierCurrencyRates currencyRates,
+    ISupplierCostAlerts costAlerts,
+    IOptions<SupplierAvailabilityOptions> options,
     ILogger<SupplierAvailabilityService> logger) : ISupplierAvailabilityService
 {
     public async Task<IReadOnlyList<SupplierAvailabilitySyncResult>> SyncAllEnabledSuppliersAsync(CancellationToken cancellationToken = default)
@@ -92,6 +98,8 @@ internal sealed class SupplierAvailabilityService(
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
         int available = 0, unavailable = 0, unknown = 0;
+        var alerts = new List<SupplierCostAlert>();
+        var rates = providerResult.Items.Any(i => i.UnitCost is not null) ? await currencyRates.GetAsync(cancellationToken) : null;
 
         foreach (var mapping in mappings)
         {
@@ -105,6 +113,7 @@ internal sealed class SupplierAvailabilityService(
             if (providerResult.IsSuccess && itemsByExternalId.TryGetValue(mapping.ExternalProductId, out var item))
             {
                 row.RecordChecked(ToDomainState(item.State), item.AvailableQuantity, item.CheckedAtUtc, mapping.ExternalProductId);
+                RecordCost(supplier, mapping, row, item, rates, alerts);
             }
             else
             {
@@ -128,12 +137,69 @@ internal sealed class SupplierAvailabilityService(
 
         await db.SaveChangesAsync(cancellationToken);
 
+        if (alerts.Count > 0)
+        {
+            try
+            {
+                await costAlerts.RaiseAsync(alerts, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Could not raise {Count} supplier price alert(s) for supplier {SupplierId}.", alerts.Count, supplierId);
+            }
+        }
+
         logger.LogInformation(
             "Supplier availability sync: supplier {SupplierId} ({SupplierCode}, {ProviderType}) — {MappingsChecked} mapping(s), " +
             "{Available} available, {Unavailable} unavailable, {Unknown} unknown, provider call succeeded={ProviderSuccess}.",
             supplierId, supplier.Code, supplier.ProviderType, mappings.Count, available, unavailable, unknown, providerResult.IsSuccess);
 
         return new SupplierAvailabilitySyncResult(supplierId, providerResult.IsSuccess, mappings.Count, available, unavailable, unknown, providerResult.Message);
+    }
+
+    /// <summary>Keeps what the supplier says one unit costs, next to the typed buying price and never over it.</summary>
+    private void RecordCost(
+        Supplier supplier, SupplierProductMapping mapping, SupplierProductAvailability row, SupplierAvailabilityItem item,
+        CurrencyConversion? rates, List<SupplierCostAlert> alerts)
+    {
+        var cost = Math.Round(item.UnitCost ?? 0m, 4);
+        var currency = item.CostCurrency?.Trim().ToUpperInvariant();
+        var costInBase = cost > 0 && currency is { Length: 3 } ? rates?.NormalizeToBaseCurrency(cost, currency) : null;
+        if (costInBase is null)
+        {
+            // Out of stock often comes without a price, so the last one is kept; on sale without a usable price means the typed one is all we have.
+            if (item.State == ProviderAvailabilityState.Available)
+            {
+                row.ClearCost();
+            }
+
+            return;
+        }
+
+        var (oldCost, oldCurrency) = row is { LiveCost: { } live, LiveCostCurrency: { } liveCurrency }
+            ? (live, liveCurrency)
+            : (mapping.BuyingPrice, mapping.Currency);
+        var oldInBase = oldCost > 0 ? rates!.NormalizeToBaseCurrency(oldCost, oldCurrency) : null;
+        var changePercent = oldInBase is { } old ? Math.Round((costInBase.Value - old) / old * 100m, 1) : (decimal?)null;
+
+        var change = row.RecordCost(cost, currency!, changePercent, options.Value.SharpCostChangePercent, item.CheckedAtUtc);
+        if (change == SupplierCostChange.None)
+        {
+            return;
+        }
+
+        SupplierAuditWriter.Record(db, supplier.Id, SupplierAuditAction.LiveCostChanged, actorUserId: null, JsonSerializer.Serialize(new
+        {
+            mappingId = mapping.Id, externalProductId = mapping.ExternalProductId, oldCost, oldCurrency, newCost = cost, newCurrency = currency,
+            changePercent, held = change == SupplierCostChange.DropHeld,
+        }));
+
+        if (change is SupplierCostChange.RoseSharply or SupplierCostChange.DropHeld)
+        {
+            alerts.Add(new SupplierCostAlert(
+                supplier.Id, supplier.Name, mapping.Id, mapping.ExternalName ?? mapping.ExternalProductId,
+                oldCost, oldCurrency, cost, currency!, changePercent!.Value, change == SupplierCostChange.DropHeld, supplier.UseLiveCost));
+        }
     }
 
     private static DomainAvailabilityState ToDomainState(ProviderAvailabilityState state) => state switch

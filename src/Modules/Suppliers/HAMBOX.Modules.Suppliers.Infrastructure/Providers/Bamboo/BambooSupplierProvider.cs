@@ -23,6 +23,8 @@ internal sealed class BambooSupplierProvider(BambooHttpClient httpClient, ILogge
     // accepts an arbitrary Quantity per line, so no cap is declared here.
     public int? MaxQuantityPerPurchase => null;
 
+    public bool ReportsUnitCost => true;
+
     public async Task<SupplierConnectionTestResult> TestConnectionAsync(SupplierProviderContext context, CancellationToken cancellationToken = default)
     {
         try
@@ -110,8 +112,21 @@ internal sealed class BambooSupplierProvider(BambooHttpClient httpClient, ILogge
                 product.MaxFaceValue ?? product.Price?.Max,
                 product.Count is null or > 0,
                 brand.LogoUrl,
-                CombineDescription(brand))))
+                CombineDescription(brand),
+                UnitCostOf(product) is null ? SupplierPriceBasis.FaceValue : SupplierPriceBasis.Cost,
+                UnitCostOf(product),
+                product.Price?.CurrencyCode)))
             .ToArray();
+
+    /// <summary>
+    /// Bamboo's catalog documents <c>price</c> as the client price for the face value range, so it is what one card costs only
+    /// when the card has a single value. For a card sold at any value in a range there is no one cost, and none is made up.
+    /// </summary>
+    private static decimal? UnitCostOf(BambooCatalogProduct product) =>
+        product.MinFaceValue is { } face && product.MaxFaceValue == face
+        && product.Price is { Min: > 0, CurrencyCode.Length: > 0 } price && price.Max == price.Min
+            ? price.Min
+            : null;
 
     private static string? CombineDescription(BambooCatalogBrand brand)
     {
@@ -153,7 +168,7 @@ internal sealed class BambooSupplierProvider(BambooHttpClient httpClient, ILogge
             return new SupplierAvailabilityResult(true, [], null);
         }
 
-        List<(string ExternalProductId, bool Available, int? Count)> catalogEntries;
+        List<BambooCatalogProduct> catalogEntries;
         try
         {
             catalogEntries = await PullCatalogForAvailabilityAsync(context.Credentials, cancellationToken);
@@ -166,11 +181,13 @@ internal sealed class BambooSupplierProvider(BambooHttpClient httpClient, ILogge
 
         var checkedAtUtc = DateTimeOffset.UtcNow;
         var byExternalId = catalogEntries
-            .GroupBy(e => e.ExternalProductId, StringComparer.Ordinal)
+            .GroupBy(e => e.Id.ToString(CultureInfo.InvariantCulture), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
         var items = requestedIds.Select(id => byExternalId.TryGetValue(id, out var entry)
-                ? new SupplierAvailabilityItem(id, entry.Available ? SupplierAvailabilityState.Available : SupplierAvailabilityState.Unavailable, entry.Count, checkedAtUtc)
+                ? new SupplierAvailabilityItem(
+                    id, entry.Count is null or > 0 ? SupplierAvailabilityState.Available : SupplierAvailabilityState.Unavailable,
+                    entry.Count, checkedAtUtc, UnitCostOf(entry), entry.Price?.CurrencyCode)
                 // Not present anywhere in the pulled catalog pages — Bamboo has no per-id lookup to
                 // fall back to, so per the provider contract this is a definite "not offered right now".
                 : new SupplierAvailabilityItem(id, SupplierAvailabilityState.Unavailable, null, checkedAtUtc))
@@ -183,14 +200,14 @@ internal sealed class BambooSupplierProvider(BambooHttpClient httpClient, ILogge
     private const int MaxAvailabilityPages = 10;
     private const int AvailabilityPageSize = 200;
 
-    private async Task<List<(string ExternalProductId, bool Available, int? Count)>> PullCatalogForAvailabilityAsync(
+    private async Task<List<BambooCatalogProduct>> PullCatalogForAvailabilityAsync(
         SupplierProviderCredentials credentials, CancellationToken cancellationToken)
     {
-        var entries = new List<(string, bool, int?)>();
+        var entries = new List<BambooCatalogProduct>();
         for (var page = 0; page < MaxAvailabilityPages; page++)
         {
             var response = await httpClient.GetCatalogAsync(credentials, searchTerm: null, page, AvailabilityPageSize, cancellationToken);
-            entries.AddRange(FlattenCatalogForAvailability(response));
+            entries.AddRange((response.Items ?? []).SelectMany(brand => brand.Products ?? []));
 
             // Bamboo's own page-size echo is the only reliable end-of-catalog signal available —
             // fewer brand entries than requested means this was the last page.
@@ -202,21 +219,6 @@ internal sealed class BambooSupplierProvider(BambooHttpClient httpClient, ILogge
 
         return entries;
     }
-
-    /// <summary>
-    /// Same brand→denomination flattening as <see cref="FlattenCatalog"/>, kept as a small separate
-    /// pass (rather than adding a quantity field to the shared, admin-facing <see cref="SupplierCatalogItem"/>
-    /// DTO) so the availability path can carry Bamboo's raw <c>Count</c> through as
-    /// <see cref="SupplierAvailabilityItem.AvailableQuantity"/> without changing the catalog-search
-    /// contract admins already see. Deliberately never uses <c>MinFaceValue</c>/<c>MaxFaceValue</c> as
-    /// quantity — those are a price range, not a stock count.
-    /// </summary>
-    private static IEnumerable<(string ExternalProductId, bool Available, int? Count)> FlattenCatalogForAvailability(BambooCatalogResponseBody response) =>
-        (response.Items ?? [])
-            .SelectMany(brand => (brand.Products ?? []).Select(product => (
-                product.Id.ToString(CultureInfo.InvariantCulture),
-                product.Count is null or > 0,
-                product.Count)));
 
     public Task<SupplierInventorySyncResult> SyncInventoryAsync(SupplierProviderContext context, CancellationToken cancellationToken = default) =>
         Task.FromResult(new SupplierInventorySyncResult(false, 0, "Bamboo inventory sync is not implemented."));

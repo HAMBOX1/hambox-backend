@@ -114,7 +114,9 @@ internal sealed class CodesWholesaleSupplierProvider(CodesWholesaleHttpClient ht
             min,
             max,
             Available: product.Quantity is null or > 0,
-            ImageUrl: product.Images?.Select(image => image.Url).FirstOrDefault(url => !string.IsNullOrWhiteSpace(url)));
+            ImageUrl: product.Images?.Select(image => image.Url).FirstOrDefault(url => !string.IsNullOrWhiteSpace(url)),
+            // The price list carries no currency, so these numbers are shown as listed and never compared as our cost.
+            PriceBasis: SupplierPriceBasis.Listed);
     }
 
     /// <summary>Lowest/highest quantity-tier <c>price</c> values (confirmed real quantity-based pricing — <c>Resource/Price.php</c>'s <c>from</c>/<c>to</c> range fields) — never a guessed single price.</summary>

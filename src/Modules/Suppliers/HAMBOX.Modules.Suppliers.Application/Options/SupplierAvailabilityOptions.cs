@@ -23,6 +23,9 @@ public sealed class SupplierAvailabilityOptions
     /// eligible, everything else (stale, Unavailable, Unknown) is not.
     /// </summary>
     public int StaleAfterMinutes { get; set; } = 10;
+
+    /// <summary>A supplier's reported price moving by at least this percentage raises an alert; a drop that size is also held until an admin accepts it.</summary>
+    public decimal SharpCostChangePercent { get; set; } = 20m;
 }
 
 /// <summary>
@@ -42,6 +45,11 @@ public sealed class SupplierAvailabilityOptionsValidator : IValidateOptions<Supp
         if (options.StaleAfterMinutes is <= 0 or > 1440)
         {
             return ValidateOptionsResult.Fail("SupplierAvailability:StaleAfterMinutes must be between 1 and 1440.");
+        }
+
+        if (options.SharpCostChangePercent is <= 0 or >= 100)
+        {
+            return ValidateOptionsResult.Fail("SupplierAvailability:SharpCostChangePercent must be above 0 and below 100.");
         }
 
         return ValidateOptionsResult.Success;

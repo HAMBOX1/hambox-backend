@@ -2,6 +2,7 @@ using HAMBOX.Modules.Suppliers.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Application.Services;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using HAMBOX.Modules.Suppliers.Infrastructure.Services;
+using HAMBOX.UnitTests.Commerce.TestDoubles;
 using HAMBOX.UnitTests.Suppliers.TestDoubles;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,7 +22,8 @@ public sealed class SupplierAvailabilityServiceTests
 {
     private static SupplierAvailabilityService CreateService(
         HAMBOX.Modules.Suppliers.Infrastructure.Persistence.SuppliersDbContext db, params ISupplierProvider[] providers) =>
-        new(db, new SupplierProviderRegistry(providers), NullLogger<SupplierAvailabilityService>.Instance);
+        new(db, new SupplierProviderRegistry(providers), new SupplierCurrencyRates(new FakeCommerceSettingsProvider(), new FakeCurrencyExchangeRateProvider()),
+            new NoSupplierCostAlerts(), Microsoft.Extensions.Options.Options.Create(new HAMBOX.Modules.Suppliers.Application.Options.SupplierAvailabilityOptions()), NullLogger<SupplierAvailabilityService>.Instance);
 
     private static async Task<Supplier> SeedSupplierAsync(
         HAMBOX.Modules.Suppliers.Infrastructure.Persistence.SuppliersDbContext db, bool enabled = true, string providerType = "Fake")

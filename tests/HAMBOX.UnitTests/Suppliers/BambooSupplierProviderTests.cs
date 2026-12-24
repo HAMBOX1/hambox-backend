@@ -411,6 +411,38 @@ public sealed class BambooSupplierProviderTests
         Assert.Contains("0 account", result.Message);
     }
 
+    [Fact]
+    public async Task The_client_price_is_the_cost_only_for_a_card_with_one_value()
+    {
+        var (provider, _) = CreateProvider((req, ct) => Task.FromResult(JsonResponse(HttpStatusCode.OK, new
+        {
+            pageIndex = 0, pageSize = 200, count = 1,
+            items = new object[]
+            {
+                new
+                {
+                    name = "Amazon", currencyCode = "USD",
+                    products = new object[]
+                    {
+                        new { id = 1, name = "$10", minFaceValue = 10m, maxFaceValue = 10m, count = 5, price = new { min = 9.3m, max = 9.3m, currencyCode = "USD" } },
+                        new { id = 2, name = "Any", minFaceValue = 1m, maxFaceValue = 500m, count = 5, price = new { min = 0.93m, max = 465m, currencyCode = "USD" } },
+                        new { id = 3, name = "$20", minFaceValue = 20m, maxFaceValue = 20m, count = 5 },
+                    },
+                },
+            },
+        })));
+
+        var synced = (await provider.GetAvailabilityAsync(new SupplierAvailabilityQuery(["1", "2", "3"]), CreateContext())).Items.ToDictionary(i => i.ExternalProductId);
+        Assert.Equal((9.3m, "USD"), (synced["1"].UnitCost, synced["1"].CostCurrency));
+        Assert.Null(synced["2"].UnitCost);
+        Assert.Null(synced["3"].UnitCost);
+
+        var found = (await provider.SearchCatalogAsync(new SupplierCatalogQuery("a", 1, 20), CreateContext())).Items.ToDictionary(i => i.ExternalProductId);
+        Assert.Equal((SupplierPriceBasis.Cost, 9.3m, 10m), (found["1"].PriceBasis, found["1"].UnitCost, found["1"].MinFaceValue));
+        Assert.Equal((SupplierPriceBasis.FaceValue, (decimal?)null), (found["2"].PriceBasis, found["2"].UnitCost));
+        Assert.True(((ISupplierProvider)provider).ReportsUnitCost);
+    }
+
     // ===================== GetAvailabilityAsync (Supplier Availability phase) =====================
 
     [Fact]

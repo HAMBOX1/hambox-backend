@@ -20,6 +20,10 @@ public static class SupplierErrors
         "Supplier.MappingNotFound",
         "The supplier product mapping was not found.");
 
+    public static readonly Error PendingCostChanged = new(
+        "Supplier.PendingCostChanged",
+        "The held price has changed. Refresh the page and look at the current one.");
+
     public static readonly Error MappingAlreadyExists = new(
         "Supplier.MappingAlreadyExists",
         "This product is already mapped to this supplier.");

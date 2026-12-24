@@ -28,6 +28,9 @@ public interface ISupplierProvider
     /// </summary>
     int? MaxQuantityPerPurchase { get; }
 
+    /// <summary>Whether <see cref="GetAvailabilityAsync"/> also says what one unit costs us, per the supplier's own documentation.</summary>
+    bool ReportsUnitCost => false;
+
     Task<SupplierConnectionTestResult> TestConnectionAsync(
         SupplierProviderContext context, CancellationToken cancellationToken = default);
 
@@ -147,7 +150,24 @@ public sealed record SupplierCatalogItem(
     decimal? MaxFaceValue,
     bool Available,
     string? ImageUrl = null,
-    string? Description = null);
+    string? Description = null,
+    /// <summary>What the numbers of this item mean, so a card's face value is never compared with another supplier's real price.</summary>
+    SupplierPriceBasis PriceBasis = SupplierPriceBasis.FaceValue,
+    /// <summary>What one unit costs us. Set only with <see cref="SupplierPriceBasis.Cost"/>.</summary>
+    decimal? UnitCost = null,
+    string? CostCurrency = null);
+
+public enum SupplierPriceBasis
+{
+    /// <summary>The value printed on the card. The supplier does not say what it charges us.</summary>
+    FaceValue = 0,
+
+    /// <summary>A price the supplier lists without documenting its currency or whether it is what we pay.</summary>
+    Listed = 1,
+
+    /// <summary>What we pay for one unit, as documented by the supplier.</summary>
+    Cost = 2,
+}
 
 public sealed record SupplierCatalogSearchResult(bool IsSuccess, IReadOnlyList<SupplierCatalogItem> Items, string? Message);
 
@@ -179,7 +199,10 @@ public sealed record SupplierAvailabilityItem(
     string ExternalProductId,
     SupplierAvailabilityState State,
     int? AvailableQuantity,
-    DateTimeOffset CheckedAtUtc);
+    DateTimeOffset CheckedAtUtc,
+    /// <summary>What one unit costs us, only when the supplier's documentation says that is what the number means. Never a face value, never a guess.</summary>
+    decimal? UnitCost = null,
+    string? CostCurrency = null);
 
 /// <summary>
 /// <paramref name="IsSuccess"/> false means the provider could not be asked at all (network/auth/parse

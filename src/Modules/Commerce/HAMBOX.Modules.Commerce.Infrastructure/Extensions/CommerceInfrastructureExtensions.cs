@@ -115,6 +115,7 @@ public static class CommerceInfrastructureExtensions
         // Cost-based automated-supplier selection — reuses the same CurrencyExchangeRateService
         // DotFawryChargeAmountResolver already relies on (registered by AddSharedInfrastructure).
         services.AddScoped<ISupplierRoutingEngine, SupplierRoutingEngine>();
+        services.AddScoped<HAMBOX.Modules.Suppliers.Application.Abstractions.ISupplierCostAlerts, SupplierCostAlerts>();
         services.AddScoped<ISupplierPricingEngine, SupplierPricingEngine>();
         services.AddHttpClient<IDotFawryPaymentGateway, DotFawryPaymentGateway>((sp, client) =>
             {

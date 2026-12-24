@@ -122,7 +122,9 @@ internal sealed class VisoriaSupplierProvider(VisoriaHttpClient httpClient, IMem
             product.CurrencyCode ?? "USD",
             isOpen ? product.Denomination?.Min : product.MarketPrice,
             isOpen ? product.Denomination?.Max : product.MarketPrice,
-            product.Orderable && (product.StockUnlimited || product.Stock > 0));
+            product.Orderable && (product.StockUnlimited || product.Stock > 0),
+            // market_price is not documented as what we pay, so it is shown as a listed price and never treated as our cost.
+            PriceBasis: isOpen ? SupplierPriceBasis.FaceValue : SupplierPriceBasis.Listed);
     }
 
     /// <summary>Bounded so an unexpectedly large catalog can never turn one call into an unbounded number of HTTP requests.</summary>

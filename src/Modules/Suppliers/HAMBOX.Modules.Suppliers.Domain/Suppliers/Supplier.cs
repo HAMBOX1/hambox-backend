@@ -83,6 +83,9 @@ public sealed class Supplier : AggregateRoot, IAuditable, ISoftDeletable
 
     public bool IsEnabled { get; private set; }
 
+    /// <summary>When on, the price this supplier reports is used to compare suppliers and price products, instead of the typed buying price. Off until an admin turns it on.</summary>
+    public bool UseLiveCost { get; private set; }
+
     /// <summary>
     /// Generic, provider-agnostic "does this supplier have the credential fields its own
     /// <see cref="AuthenticationType"/> requires" check — never inspects what's actually inside a
@@ -169,6 +172,8 @@ public sealed class Supplier : AggregateRoot, IAuditable, ISoftDeletable
         BearerToken = NullIfWhitespace(bearerToken);
         OAuthSettingsJson = NullIfWhitespace(oAuthSettingsJson);
     }
+
+    public void SetUseLiveCost(bool use) => UseLiveCost = use;
 
     public void UpdatePriority(int priority) => Priority = priority;
 

@@ -17,7 +17,7 @@ public static class SupplierMapper
         supplier.BaseUrl,
         supplier.CreatedOnUtc);
 
-    public static SupplierDetailDto ToDetail(Supplier supplier) => new(
+    public static SupplierDetailDto ToDetail(Supplier supplier, bool reportsUnitCost = false) => new(
         supplier.Id,
         supplier.Name,
         supplier.Code,
@@ -40,7 +40,9 @@ public static class SupplierMapper
         supplier.SupportsWebhooks,
         supplier.IsEnabled,
         supplier.CreatedOnUtc,
-        supplier.ModifiedOnUtc);
+        supplier.ModifiedOnUtc,
+        supplier.UseLiveCost,
+        reportsUnitCost);
 
     public static SupplierFulfillmentChainCandidateDto ToFulfillmentChainCandidate(
         SupplierProductMapping mapping, Supplier supplier, bool providerRegistered) => new(
@@ -64,10 +66,14 @@ public static class SupplierMapper
         SupplierProductAvailability? availability = null,
         decimal? defaultMarginPercent = null,
         Guid? selectedMappingIdForPricing = null,
-        CurrencyConversion? currencyConversion = null)
+        CurrencyConversion? currencyConversion = null,
+        bool useLiveCost = false)
     {
         var effectiveMarginPercent = mapping.MarginPercentOverride ?? defaultMarginPercent;
-        var costInBaseCurrency = currencyConversion?.NormalizeToBaseCurrency(mapping.BuyingPrice, mapping.Currency);
+        var effective = SupplierEffectiveCost.Resolve(
+            useLiveCost, mapping, availability, currency => currencyConversion?.NormalizeToBaseCurrency(1m, currency) is not null);
+        var ownCost = availability is not null && string.Equals(availability.ExternalProductId, mapping.ExternalProductId, StringComparison.Ordinal) ? availability : null;
+        var costInBaseCurrency = currencyConversion?.NormalizeToBaseCurrency(effective.Amount, effective.Currency);
         var sellingPrice = effectiveMarginPercent is decimal margin && costInBaseCurrency is decimal cost
             ? cost * (1 + margin / 100m)
             : (decimal?)null;
@@ -92,7 +98,13 @@ public static class SupplierMapper
             mapping.MarginPercentOverride,
             effectiveMarginPercent,
             sellingPrice,
-            selectedMappingIdForPricing == mapping.Id);
+            selectedMappingIdForPricing == mapping.Id,
+            ownCost?.LiveCost,
+            ownCost?.LiveCostCurrency,
+            ownCost?.LiveCostCheckedAtUtc,
+            effective.IsLive,
+            ownCost?.PendingCost,
+            ownCost?.PendingCostCurrency);
     }
 
     public static SupplierCatalogItemDto ToCatalogItemDto(SupplierCatalogItem item) => new(

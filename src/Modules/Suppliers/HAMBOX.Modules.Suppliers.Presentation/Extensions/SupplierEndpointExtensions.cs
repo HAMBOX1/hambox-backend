@@ -15,6 +15,7 @@ public static class SupplierEndpointExtensions
             .Build();
 
         app.MapSupplierEndpoints(apiVersionSet);
+        app.MapSupplierPriceSearchEndpoints(apiVersionSet);
         return app;
     }
 }

@@ -27,8 +27,8 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
         throw new InvalidDataException(Say("Upload an .xlsx or .csv file.", "ارفع ملف .xlsx أو .csv."));
     }
 
-    public byte[] Write(FilterSheet sheet, string format) =>
-        string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase) ? WriteCsv(sheet) : WriteExcel(sheet);
+    public byte[] Write(FilterSheet sheet, string format, string sheetName = "Filters") =>
+        string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase) ? WriteCsv(sheet) : WriteExcel(sheet, sheetName);
 
     private static FilterSheet ReadExcel(Stream stream)
     {
@@ -160,10 +160,10 @@ internal sealed class FilterSheetCodec : IFilterSheetCodec
         return records;
     }
 
-    private static byte[] WriteExcel(FilterSheet sheet)
+    private static byte[] WriteExcel(FilterSheet sheet, string sheetName)
     {
         using var workbook = new XLWorkbook();
-        var worksheet = workbook.Worksheets.Add("Filters");
+        var worksheet = workbook.Worksheets.Add(sheetName);
         for (var c = 0; c < sheet.Header.Count; c++)
         {
             var cell = worksheet.Cell(1, c + 1);

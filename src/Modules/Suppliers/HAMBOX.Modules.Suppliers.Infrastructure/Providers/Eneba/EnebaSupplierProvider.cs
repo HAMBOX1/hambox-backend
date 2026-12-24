@@ -151,7 +151,10 @@ internal sealed class EnebaSupplierProvider(EnebaHttpClient httpClient, IOptions
             auction.WholesalePrice?.Currency ?? "EUR",
             price,
             price,
-            available);
+            available,
+            PriceBasis: price is > 0 && auction.WholesalePrice?.Currency is not null ? SupplierPriceBasis.Cost : SupplierPriceBasis.Listed,
+            UnitCost: price is > 0 ? price : null,
+            CostCurrency: auction.WholesalePrice?.Currency);
     }
 
     // No documented bulk inventory/price endpoint distinct from the catalog search above.

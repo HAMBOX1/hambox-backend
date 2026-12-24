@@ -2,6 +2,7 @@ using HAMBOX.Infrastructure.Currency;
 using HAMBOX.Modules.Commerce.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Application.Options;
+using HAMBOX.Modules.Suppliers.Application.Services;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -70,7 +71,7 @@ internal sealed class SupplierRoutingEngine(
 
         foreach (var row in resolvedPerSupplier)
         {
-            var reason = EvaluateEligibility(row, request.Quantity, availabilityByMapping, staleAfter, utcNow, rates, out var costInBaseCurrency);
+            var reason = EvaluateEligibility(row, request.Quantity, availabilityByMapping, staleAfter, utcNow, rates, out var costInBaseCurrency, out var cost);
             if (reason is not null)
             {
                 rejected.Add(new SupplierRoutingRejection(row.Supplier.Id, row.Supplier.Name, row.Mapping.Id, reason));
@@ -83,8 +84,8 @@ internal sealed class SupplierRoutingEngine(
                 row.Supplier.ProviderType,
                 row.Mapping.Id,
                 costInBaseCurrency!.Value,
-                row.Mapping.BuyingPrice,
-                row.Mapping.Currency,
+                cost.Amount,
+                cost.Currency,
                 row.Mapping.Priority,
                 row.Mapping.MarginPercentOverride));
         }
@@ -106,9 +107,11 @@ internal sealed class SupplierRoutingEngine(
         TimeSpan staleAfter,
         DateTimeOffset utcNow,
         CurrencyRatesSnapshot rates,
-        out decimal? costInBaseCurrency)
+        out decimal? costInBaseCurrency,
+        out (decimal Amount, string Currency) cost)
     {
         costInBaseCurrency = null;
+        cost = (row.Mapping.BuyingPrice, row.Mapping.Currency);
 
         if (!row.Supplier.IsEnabled)
         {
@@ -145,15 +148,20 @@ internal sealed class SupplierRoutingEngine(
             return "Not currently available (or availability has not been checked recently enough).";
         }
 
+        // Checked on the typed price even when the supplier's own is used: the typed one is what some suppliers are sent as the card's value.
         if (row.Mapping.BuyingPrice <= 0)
         {
             return "No valid acquisition cost is configured on this mapping.";
         }
 
-        var normalizedCost = NormalizeToBaseCurrency(row.Mapping.BuyingPrice, row.Mapping.Currency, rates);
+        var effective = SupplierEffectiveCost.Resolve(
+            row.Supplier.UseLiveCost, row.Mapping, availabilityByMapping.GetValueOrDefault(row.Mapping.Id),
+            currency => NormalizeToBaseCurrency(1m, currency, rates) is not null);
+        cost = (effective.Amount, effective.Currency);
+        var normalizedCost = NormalizeToBaseCurrency(cost.Amount, cost.Currency, rates);
         if (normalizedCost is null)
         {
-            return $"No exchange rate is configured for currency '{row.Mapping.Currency}' — cannot compare cost.";
+            return $"No exchange rate is configured for currency '{cost.Currency}' — cannot compare cost.";
         }
 
         costInBaseCurrency = normalizedCost;

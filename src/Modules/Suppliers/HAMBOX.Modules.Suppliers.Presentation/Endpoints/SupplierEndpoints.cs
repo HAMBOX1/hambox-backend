@@ -81,6 +81,11 @@ internal static class SupplierEndpoints
             MapResult(await sender.Send(new DisableSupplierCommand(id))))
             .RequirePermission(PermissionConstants.Suppliers.Edit);
 
+        // Changes live selling prices for products priced from suppliers, so it is its own switch rather than a field of the edit form.
+        group.MapPut("{id:guid}/use-live-cost", async Task<IResult> (Guid id, [FromBody] SetUseLiveCostRequest request, ISender sender) =>
+            MapResult(await sender.Send(new SetSupplierUseLiveCostCommand(id, request.Use))))
+            .RequirePermission(PermissionConstants.Suppliers.Edit);
+
         group.MapPost("{id:guid}/test-connection", async Task<IResult> (Guid id, ISender sender) =>
             MapResult(await sender.Send(new TestSupplierConnectionCommand(id))))
             .RequirePermission(PermissionConstants.Suppliers.Edit);
@@ -147,6 +152,11 @@ internal static class SupplierEndpoints
             MapResult(await sender.Send(new UpdateSupplierMappingPriorityCommand(supplierId, mappingId, request.Priority))))
             .RequirePermission(PermissionConstants.Suppliers.ManageMappings);
 
+        mappings.MapPost("{mappingId:guid}/pending-cost/accept", async Task<IResult> (
+                Guid supplierId, Guid mappingId, [FromBody] AcceptPendingCostRequest request, ISender sender) =>
+            MapResult(await sender.Send(new AcceptPendingSupplierCostCommand(supplierId, mappingId, request.Cost, request.Currency))))
+            .RequirePermission(PermissionConstants.Suppliers.ManageMappings);
+
         mappings.MapDelete("{mappingId:guid}", async Task<IResult> (Guid supplierId, Guid mappingId, ISender sender) =>
             MapResult(await sender.Send(new DeleteSupplierMappingCommand(supplierId, mappingId))))
             .RequirePermission(PermissionConstants.Suppliers.ManageMappings);
@@ -182,6 +192,10 @@ internal static class SupplierEndpoints
     }
 
     internal sealed record UpdateMappingPriorityRequest(int Priority);
+
+    internal sealed record SetUseLiveCostRequest(bool Use);
+
+    internal sealed record AcceptPendingCostRequest(decimal Cost, string Currency);
 
     internal sealed record GetSupplierMappingStatusForProductsRequest(IReadOnlyList<Guid>? ProductIds);
 

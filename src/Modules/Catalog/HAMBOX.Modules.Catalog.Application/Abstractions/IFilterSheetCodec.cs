@@ -10,5 +10,5 @@ public interface IFilterSheetCodec
     FilterSheet Read(Stream stream, string fileName);
 
     /// <summary>Writes a sheet as "xlsx" or "csv".</summary>
-    byte[] Write(FilterSheet sheet, string format);
+    byte[] Write(FilterSheet sheet, string format, string sheetName = "Filters");
 }

@@ -365,6 +365,9 @@ namespace HAMBOX.Modules.Suppliers.Infrastructure.Migrations
                     b.Property<bool>("SupportsWebhooks")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("UseLiveCost")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Username")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
@@ -506,12 +509,29 @@ namespace HAMBOX.Modules.Suppliers.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<decimal?>("LiveCost")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<DateTimeOffset?>("LiveCostCheckedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("LiveCostCurrency")
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
                     b.Property<string>("ModifiedBy")
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
 
                     b.Property<DateTimeOffset?>("ModifiedOnUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<decimal?>("PendingCost")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("PendingCostCurrency")
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()

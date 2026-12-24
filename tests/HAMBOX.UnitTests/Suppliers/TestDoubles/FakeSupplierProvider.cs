@@ -53,8 +53,16 @@ internal sealed class FakeSupplierProvider(string providerType = "Fake") : ISupp
     /// <summary>When set, overrides the default (unsupported) <see cref="SearchCatalogAsync"/> response.</summary>
     public SupplierCatalogSearchResult? CatalogResponse { get; set; }
 
-    public Task<SupplierCatalogSearchResult> SearchCatalogAsync(SupplierCatalogQuery query, SupplierProviderContext context, CancellationToken cancellationToken = default) =>
-        Task.FromResult(CatalogResponse ?? new SupplierCatalogSearchResult(false, [], "not supported by fake"));
+    /// <summary>When set, answers each search on its own (and may throw), ahead of <see cref="CatalogResponse"/>.</summary>
+    public Func<SupplierCatalogQuery, CancellationToken, Task<SupplierCatalogSearchResult>>? CatalogResponder { get; set; }
+
+    public List<string?> CatalogTerms { get; } = [];
+
+    public Task<SupplierCatalogSearchResult> SearchCatalogAsync(SupplierCatalogQuery query, SupplierProviderContext context, CancellationToken cancellationToken = default)
+    {
+        CatalogTerms.Add(query.SearchTerm);
+        return CatalogResponder?.Invoke(query, cancellationToken) ?? Task.FromResult(CatalogResponse ?? new SupplierCatalogSearchResult(false, [], "not supported by fake"));
+    }
 
     /// <summary>When set, overrides the default (unsupported) <see cref="GetAvailabilityAsync"/> response.</summary>
     public SupplierAvailabilityResult? AvailabilityResponse { get; set; }

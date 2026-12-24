@@ -34,7 +34,11 @@ public sealed record SupplierDetailDto(
     bool SupportsWebhooks,
     bool IsEnabled,
     DateTimeOffset CreatedOnUtc,
-    DateTimeOffset? ModifiedOnUtc);
+    DateTimeOffset? ModifiedOnUtc,
+    /// <summary>The prices this supplier reports drive the store, instead of the typed buying prices.</summary>
+    bool UseLiveCost = false,
+    /// <summary>False for a supplier that never says what a unit costs us, so the switch would do nothing.</summary>
+    bool ReportsUnitCost = false);
 
 public sealed record CreateSupplierRequest(
     string Name,
@@ -107,7 +111,16 @@ public sealed record SupplierMappingDto(
     /// <summary>Buying price × (1 + effective margin), in the mapping's own currency — admin-only, never exposed on any customer-facing DTO.</summary>
     decimal? SellingPrice = null,
     /// <summary>True when this mapping is the one currently driving the variant/product's storefront <c>EffectivePrice</c>.</summary>
-    bool IsSelectedForPricing = false);
+    bool IsSelectedForPricing = false,
+    /// <summary>What the supplier itself last said one unit costs us. Null when it does not say.</summary>
+    decimal? LiveCost = null,
+    string? LiveCostCurrency = null,
+    DateTimeOffset? LiveCostCheckedAtUtc = null,
+    /// <summary>True when <see cref="SellingPrice"/> and the choice of supplier come from <see cref="LiveCost"/> rather than the typed buying price.</summary>
+    bool UsesLiveCost = false,
+    /// <summary>A sharply lower reported price waiting for an admin to accept it.</summary>
+    decimal? PendingCost = null,
+    string? PendingCostCurrency = null);
 
 /// <summary>
 /// Counts for the supplier detail page's availability status section — always computed from the same

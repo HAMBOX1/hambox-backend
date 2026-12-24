@@ -54,7 +54,7 @@ internal sealed class GetSuppliersQueryHandler(ISuppliersDbContext dbContext)
 
 public sealed record GetSupplierByIdQuery(Guid Id) : IRequest<Result<SupplierDetailDto>>;
 
-internal sealed class GetSupplierByIdQueryHandler(ISuppliersDbContext dbContext)
+internal sealed class GetSupplierByIdQueryHandler(ISuppliersDbContext dbContext, ISupplierProviderRegistry registry)
     : IRequestHandler<GetSupplierByIdQuery, Result<SupplierDetailDto>>
 {
     public async Task<Result<SupplierDetailDto>> Handle(GetSupplierByIdQuery request, CancellationToken cancellationToken)
@@ -64,7 +64,7 @@ internal sealed class GetSupplierByIdQueryHandler(ISuppliersDbContext dbContext)
 
         return supplier is null
             ? Result.Failure<SupplierDetailDto>(SupplierErrors.NotFound)
-            : Result.Success(SupplierMapper.ToDetail(supplier));
+            : Result.Success(SupplierMapper.ToDetail(supplier, registry.Resolve(supplier.ProviderType) is { IsSuccess: true, Value.ReportsUnitCost: true }));
     }
 }
 
@@ -135,8 +135,9 @@ internal sealed class GetSupplierMappingsQueryHandler(
 {
     public async Task<Result<IReadOnlyList<SupplierMappingDto>>> Handle(GetSupplierMappingsQuery request, CancellationToken cancellationToken)
     {
-        var exists = await dbContext.Suppliers.AsNoTracking().AnyAsync(s => s.Id == request.SupplierId, cancellationToken);
-        if (!exists)
+        var supplier = await dbContext.Suppliers.AsNoTracking().Where(s => s.Id == request.SupplierId)
+            .Select(s => new { s.UseLiveCost }).FirstOrDefaultAsync(cancellationToken);
+        if (supplier is null)
         {
             return Result.Failure<IReadOnlyList<SupplierMappingDto>>(SupplierErrors.NotFound);
         }
@@ -168,18 +169,8 @@ internal sealed class GetSupplierMappingsQueryHandler(
         var commerceSettings = await platformSettings.GetAsync<CommerceSettingsPayload>(
             PlatformSettingsCategoryKeys.Commerce, cancellationToken);
 
-        // Mirrors CurrencyExchangeRateService's own rate normalization (fetched rate, else the
-        // configured static fallback, else — for the base currency only — 1:1) so a mapping's
-        // BuyingPrice in the supplier's own currency (e.g. INR) converts to the platform base
-        // currency (e.g. USD) the same way checkout-time cost comparison already does in
-        // SupplierRoutingEngine, instead of the raw supplier-currency amount leaking into SellingPrice.
-        var currencySettings = await platformSettings.GetCurrencyAsync(cancellationToken);
-        var fetchedRates = await exchangeRateProvider.GetRatesAsync(cancellationToken);
-        // One shared precedence rule (admin override, else live, else static fallback) — the same one checkout uses.
-        var rates = HAMBOX.Application.Abstractions.ExchangeRatePrecedence.Resolve(
-            currencySettings.SupportedCurrencies, fetchedRates, currencySettings.StaticRates);
-        rates.TryAdd(currencySettings.BaseCurrency, 1m);
-        var currencyConversion = new CurrencyConversion(currencySettings.BaseCurrency, rates);
+        // The same rates checkout compares costs with, so a cost in the supplier's own currency never leaks into SellingPrice unconverted.
+        var currencyConversion = await new SupplierCurrencyRates(platformSettings, exchangeRateProvider).GetAsync(cancellationToken);
 
         // Keyed by variant id (or the product id itself for a product-wide-only variant) so each
         // mapping can tell whether it's the one currently driving that variant's storefront price —
@@ -200,7 +191,8 @@ internal sealed class GetSupplierMappingsQueryHandler(
                 availabilityByMapping.GetValueOrDefault(m.Id),
                 commerceSettings.DefaultSupplierMarginPercent,
                 m.InternalProductVariantId.HasValue ? selectedMappingByVariant.GetValueOrDefault(m.InternalProductVariantId.Value) : null,
-                currencyConversion))
+                currencyConversion,
+                supplier.UseLiveCost))
             .ToList();
 
         return Result.Success<IReadOnlyList<SupplierMappingDto>>(result);

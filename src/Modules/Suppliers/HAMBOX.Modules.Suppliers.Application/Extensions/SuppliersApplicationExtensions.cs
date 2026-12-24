@@ -1,5 +1,6 @@
 using HAMBOX.Modules.Suppliers.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Application.Services;
+using HAMBOX.Modules.Suppliers.Application.Services.PriceSearch;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HAMBOX.Modules.Suppliers.Application.Extensions;
@@ -15,6 +16,8 @@ public static class SuppliersApplicationExtensions
     {
         services.AddScoped<ISupplierFulfillmentService, SupplierFulfillmentService>();
         services.AddScoped<ISupplierAvailabilityService, SupplierAvailabilityService>();
+        services.AddScoped<ISupplierCurrencyRates, SupplierCurrencyRates>();
+        services.AddScoped<ISupplierPriceSearchService, SupplierPriceSearchService>();
 
         return services;
     }
