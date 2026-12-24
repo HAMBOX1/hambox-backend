@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using HAMBOX.Modules.Suppliers.Application.Abstractions;
 using HAMBOX.Modules.Suppliers.Application.Contracts;
 using HAMBOX.Modules.Suppliers.Domain.Suppliers;
@@ -22,7 +23,7 @@ public interface ISupplierPriceSearchService
 /// </summary>
 /// <remarks>
 /// Gentle on purpose. A supplier that answers "too many requests" is cut off for every call, buying included, so each supplier gets
-/// one question at a time, answers are kept for a few minutes, and one that failed is not asked again for a minute.
+/// one question at a time with a pause between two, answers are kept for a few minutes, and one that failed is not asked again for a minute.
 /// </remarks>
 internal sealed class SupplierPriceSearchService(
     ISuppliersDbContext db,
@@ -36,11 +37,15 @@ internal sealed class SupplierPriceSearchService(
     private const int MaxNearOffers = 20;
     private const int MaxOthers = 5;
     private const int MaxOthersOfTheSame = 3;
+    private static readonly Dictionary<Guid, long> Turns = [];
     private static readonly TimeSpan KeepAnswer = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan LeaveAlone = TimeSpan.FromMinutes(1);
 
     /// <summary>Enough for a first full catalog download; settable for tests.</summary>
     internal TimeSpan PerSupplierTimeout { get; init; } = TimeSpan.FromSeconds(40);
+
+    /// <summary>The least time between two questions to one supplier, whoever asks. Suppliers do not publish their limit for searches.</summary>
+    internal TimeSpan Pace { get; init; } = TimeSpan.FromSeconds(1);
 
     private sealed record Source(Supplier Supplier, ISupplierProvider Provider);
 
@@ -186,6 +191,24 @@ internal sealed class SupplierPriceSearchService(
         return new Answer(source, [.. found.Values], Failed: false, mayHaveMore);
     }
 
+    /// <summary>Shared by every search on the site: two people with two sheets still make one slow line at the supplier.</summary>
+    private async Task WaitForTurnAsync(Guid supplierId, CancellationToken cancellationToken)
+    {
+        TimeSpan wait;
+        lock (Turns)
+        {
+            var now = Stopwatch.GetTimestamp();
+            var turn = Math.Max(now, Turns.GetValueOrDefault(supplierId));
+            Turns[supplierId] = turn + (long)(Pace.TotalSeconds * Stopwatch.Frequency);
+            wait = Stopwatch.GetElapsedTime(now, turn);
+        }
+
+        if (wait > TimeSpan.Zero)
+        {
+            await Task.Delay(wait, cancellationToken);
+        }
+    }
+
     /// <summary>Null when the supplier did not answer.</summary>
     private async Task<IReadOnlyList<SupplierCatalogItem>?> AskOnceAsync(Source source, string term, CancellationToken limited, CancellationToken caller)
     {
@@ -197,6 +220,12 @@ internal sealed class SupplierPriceSearchService(
             return kept;
         }
 
+        if (cache.TryGetValue(restKey, out _))
+        {
+            return null;
+        }
+
+        await WaitForTurnAsync(supplier.Id, caller);
         if (cache.TryGetValue(restKey, out _))
         {
             return null;

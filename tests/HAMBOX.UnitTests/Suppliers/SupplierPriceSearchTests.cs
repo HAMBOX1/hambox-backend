@@ -69,7 +69,9 @@ public sealed class SupplierPriceSearchTests
         return new Shop(name, provider);
     }
 
-    private static async Task<(SupplierPriceSearchService Search, SuppliersDbContext Db)> CreateAsync(params Shop[] shops)
+    private static async Task<(SupplierPriceSearchService Search, SuppliersDbContext Db)> CreateAsync(params Shop[] shops) => await CreateAsync(TimeSpan.Zero, shops);
+
+    private static async Task<(SupplierPriceSearchService Search, SuppliersDbContext Db)> CreateAsync(TimeSpan pace, params Shop[] shops)
     {
         var db = SuppliersTestDbContextFactory.Create();
         foreach (var shop in shops)
@@ -82,7 +84,7 @@ public sealed class SupplierPriceSearchTests
             db, new SupplierProviderRegistry([.. shops.Select(s => s.Provider), new ManualSupplierProvider()]),
             new SupplierCurrencyRates(new FakeCommerceSettingsProvider(), new FakeCurrencyExchangeRateProvider()),
             new MemoryCache(new MemoryCacheOptions()), NullLogger<SupplierPriceSearchService>.Instance)
-        { PerSupplierTimeout = TimeSpan.FromMilliseconds(400) };
+        { PerSupplierTimeout = TimeSpan.FromMilliseconds(400), Pace = pace };
         return (search, db);
     }
 
@@ -145,6 +147,27 @@ public sealed class SupplierPriceSearchTests
         await search.MatchAsync(["Steam 10 USD", "Netflix 25 USD", "Xbox 5 USD"]);
 
         Assert.Single(broken.Provider.CatalogTerms);
+    }
+
+    [Fact]
+    public async Task A_long_sheet_leaves_time_between_two_questions_to_one_supplier()
+    {
+        var asked = new List<long>();
+        var shop = Sells("A", Item("Steam 10 USD", 9m), Item("Netflix 25 USD", 24m), Item("Xbox 5 USD", 5m));
+        var answer = shop.Provider.CatalogResponder;
+        shop.Provider.CatalogResponder = (q, c) =>
+        {
+            asked.Add(System.Diagnostics.Stopwatch.GetTimestamp());
+            return answer!(q, c);
+        };
+        var (search, _) = await CreateAsync(TimeSpan.FromMilliseconds(120), shop);
+
+        var rows = await search.MatchAsync(["Steam 10 USD", "Netflix 25 USD", "Xbox 5 USD"]);
+
+        Assert.All(rows, r => Assert.Equal("Found", r.Status));
+        Assert.Equal(3, asked.Count);
+        // Measured over the whole line: one late timer must not fail it.
+        Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(asked[0], asked[2]) >= TimeSpan.FromMilliseconds(200));
     }
 
     [Fact]
