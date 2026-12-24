@@ -11,7 +11,7 @@ namespace HAMBOX.Modules.Suppliers.Application.Services.PriceSearch;
 
 public interface ISupplierPriceSearchService
 {
-    /// <summary>One search in every enabled supplier's catalog, cheapest first.</summary>
+    /// <summary>One search in the catalog of every supplier whose login is saved, cheapest first.</summary>
     Task<SupplierPriceSearchDto> SearchAsync(string? term, CancellationToken cancellationToken = default);
 
     /// <summary>The lowest price of each named product. Only the same product counts; near names come back for a person to look at.</summary>
@@ -87,7 +87,7 @@ internal sealed class SupplierPriceSearchService(
     public async Task<IReadOnlyList<SupplierSheetMatchDto>> MatchAsync(IReadOnlyList<string> names, CancellationToken cancellationToken = default)
     {
         var rates = await currencyRates.GetAsync(cancellationToken);
-        var (ready, _) = await LoadSourcesAsync(cancellationToken);
+        var (ready, notReady) = await LoadSourcesAsync(cancellationToken);
         var rows = new List<SupplierSheetMatchDto>(names.Count);
 
         // One row at a time, so a supplier never has two questions from us at once.
@@ -111,7 +111,7 @@ internal sealed class SupplierPriceSearchService(
                 same.Count > 0 ? "Found" : near.Count > 0 ? "Review" : "NotFound",
                 same.FirstOrDefault(),
                 others,
-                answers.Where(a => a.Failed).Select(a => a.Source.Supplier.Name).ToList()));
+                ready.Count == 0 ? notReady.Select(s => s.Name).ToList() : answers.Where(a => a.Failed).Select(a => a.Source.Supplier.Name).ToList()));
         }
 
         return rows;
@@ -135,13 +135,14 @@ internal sealed class SupplierPriceSearchService(
         return new SupplierOfferDto(
             supplier.Id, supplier.Name, item.ExternalProductId, item.Name, item.BrandName, item.PriceBasis.ToString(),
             price, !isCost && item.MaxFaceValue != item.MinFaceValue ? item.MaxFaceValue : null, currency,
-            inBase is null ? null : Math.Round(inBase.Value, 4), item.Available, item.ImageUrl);
+            inBase is null ? null : Math.Round(inBase.Value, 4), item.Available, item.ImageUrl, supplier.IsEnabled);
     }
 
+    /// <summary>A supplier that is off is asked too, so its prices can be compared before it is turned on. Reading a catalog sells and buys nothing.</summary>
     private async Task<(List<Source> Ready, List<Supplier> NotReady)> LoadSourcesAsync(CancellationToken cancellationToken)
     {
         var suppliers = await db.Suppliers.AsNoTracking()
-            .Where(s => s.IsEnabled && s.ProviderType != ManualProviderType).ToListAsync(cancellationToken);
+            .Where(s => s.ProviderType != ManualProviderType).ToListAsync(cancellationToken);
         var ready = new List<Source>();
         var notReady = new List<Supplier>();
         foreach (var supplier in suppliers)

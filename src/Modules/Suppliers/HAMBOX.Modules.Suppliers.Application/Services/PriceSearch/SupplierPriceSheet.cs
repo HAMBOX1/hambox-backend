@@ -97,12 +97,14 @@ internal static class SupplierPriceSheet
             r.Best is null ? string.Empty : Amount(r.Best),
             r.Best?.Price is null ? string.Empty : r.Best.Currency,
             r.Best is null ? string.Empty : Basis(r.Best),
-            r.Best?.SupplierName ?? string.Empty,
+            r.Best is null ? string.Empty : SupplierOf(r.Best),
             r.Best is null ? string.Empty : Availability(r.Best),
             r.Best?.Name ?? string.Empty,
-            string.Join(" | ", r.Others.Select(o => $"{o.SupplierName}: {o.Name}, {Amount(o)} {o.Currency} ({Basis(o)}, {Availability(o)})")),
+            string.Join(" | ", r.Others.Select(o => $"{SupplierOf(o)}: {o.Name}, {Amount(o)} {o.Currency} ({Basis(o)}, {Availability(o)})")),
             string.Join(", ", r.NotAnswered),
         ]).ToList());
+
+    private static string SupplierOf(SupplierOfferDto o) => o.SupplierEnabled ? o.SupplierName : $"{o.SupplierName} ({Say("off", "متعطّل")})";
 
     private static string Amount(SupplierOfferDto o) =>
         o.Price is null ? string.Empty : Number(o.Price.Value) + (o.MaxPrice is null ? string.Empty : "-" + Number(o.MaxPrice.Value));

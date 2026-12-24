@@ -15,7 +15,9 @@ public sealed record SupplierOfferDto(
     /// <summary>The price in the store's base currency. Null for a face value (it is not a price) or a currency with no rate.</summary>
     decimal? PriceInBase,
     bool Available,
-    string? ImageUrl);
+    string? ImageUrl,
+    /// <summary>False when the supplier is switched off here: it is searched, but the store neither sells nor buys from it.</summary>
+    bool SupplierEnabled = true);
 
 /// <summary><see cref="Status"/> is "Ok", "Failed" (did not answer) or "NotReady" (its login details are missing).</summary>
 public sealed record SupplierSearchStatusDto(Guid SupplierId, string SupplierName, string Status, int Count, bool MayHaveMore, string? Message);

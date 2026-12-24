@@ -183,11 +183,39 @@ public sealed class SupplierPriceSearchTests
     }
 
     [Fact]
-    public async Task Disabled_manual_and_unready_suppliers_are_not_asked()
+    public async Task A_supplier_that_is_off_is_searched_too_and_says_so()
     {
-        var off = Sells("Off", Item("Steam 10 USD", 1m));
-        var (search, db) = await CreateAsync(off, Sells("On", Item("Steam 10 USD", 9m)));
+        var (search, db) = await CreateAsync(Sells("Off", Item("Steam 10 USD", 1m)), Sells("On", Item("Steam 10 USD", 9m)));
         db.Suppliers.Single(s => s.Name == "Off").Disable();
+        await db.SaveChangesAsync();
+
+        var result = await search.SearchAsync("steam 10 usd");
+        var row = Assert.Single(await search.MatchAsync(["Steam 10 USD"]));
+
+        Assert.Equal([("Off", false), ("On", true)], result.Items.Select(i => (i.SupplierName, i.SupplierEnabled)));
+        Assert.Equal(("Off", false), (row.Best!.SupplierName, row.Best.SupplierEnabled));
+        Assert.True(Assert.Single(row.Others).SupplierEnabled);
+        Assert.False(db.Suppliers.Single(s => s.Name == "Off").IsEnabled);
+
+        var sheet = SupplierPriceSheet.Result([row]);
+        Assert.Contains("A (off)", SupplierPriceSheet.Result([row with { Best = row.Best with { SupplierName = "A" } }]).Rows[0]);
+        Assert.Contains(sheet.Rows[0], c => c.StartsWith("On: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task When_nobody_can_be_asked_a_row_names_them_instead_of_only_saying_not_found()
+    {
+        var (search, db) = await CreateAsync();
+        db.Suppliers.Add(Supplier.Create("NoKeys", "NOKEYS", "Bamboo", SupplierAuthenticationType.ApiKey, null, 0));
+        await db.SaveChangesAsync();
+
+        Assert.Equal(["NoKeys"], Assert.Single(await search.MatchAsync(["Steam 10 USD"])).NotAnswered);
+    }
+
+    [Fact]
+    public async Task Manual_and_unready_suppliers_are_not_asked()
+    {
+        var (search, db) = await CreateAsync(Sells("On", Item("Steam 10 USD", 9m)));
         db.Suppliers.Add(Supplier.Create("Hand", "HAND", "Manual", SupplierAuthenticationType.None, null, 0));
         db.Suppliers.Add(Supplier.Create("NoKeys", "NOKEYS", "On", SupplierAuthenticationType.ApiKey, null, 0));
         await db.SaveChangesAsync();
@@ -196,7 +224,6 @@ public sealed class SupplierPriceSearchTests
 
         Assert.Equal("On", Assert.Single(result.Items).SupplierName);
         Assert.Equal([("NoKeys", "NotReady"), ("On", "Ok")], result.Suppliers.Select(s => (s.SupplierName, s.Status)).Order());
-        Assert.Empty(off.Provider.CatalogTerms);
     }
 
     [Fact]
