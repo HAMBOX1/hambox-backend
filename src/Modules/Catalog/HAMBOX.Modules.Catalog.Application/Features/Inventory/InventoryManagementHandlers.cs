@@ -161,6 +161,10 @@ internal sealed class UpdateProductVariantCommandHandler : IRequestHandler<Updat
             return Result.Failure(CatalogErrors.VariantSkuExists);
         }
 
+        var product = await _db.Products.FirstOrDefaultAsync(p => p.Id == variant.ProductId, cancellationToken);
+        bool SellsForNothing() => variant.Status == ProductVariantStatus.Active && product is not null && !Products.CatalogLifecycle.HasPrice(variant, product);
+        var soldForNothing = SellsForNothing();
+
         variant.Update(
             request.Sku,
             request.PlanId,
@@ -174,6 +178,12 @@ internal sealed class UpdateProductVariantCommandHandler : IRequestHandler<Updat
             // Whoever cannot see the cost was sent none, so an empty one from them says nothing.
             _permissions.Has(CatalogPermissions.ViewCosts) ? request.CostPrice : variant.CostPrice,
             request.MemberPrice);
+
+        // The rule of every other way to put a variant on sale. One that was already sold for nothing can still be edited.
+        if (!soldForNothing && SellsForNothing())
+        {
+            return Result.Failure(CatalogErrors.VariantNeedsPrice);
+        }
 
         if (optionsChanged)
         {

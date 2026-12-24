@@ -117,6 +117,56 @@ public sealed class ProductModuleHardeningTests
     }
 
     [Fact]
+    public async Task ProductList_InternalCategories_AreOnlySentToStaff()
+    {
+        var (db, active, _, _) = await SeedAsync();
+        var collection = Guid.NewGuid();
+        db.ProductCollectionItems.Add(active.AddToCollection(collection)!);
+        await db.SaveChangesAsync();
+        async Task<IReadOnlyList<Guid>?> SentAsync(FakeCurrentUserPermissions who) => (await new GetProductsQueryHandler(
+                db, new FakeCurrentUserService(null), who, new FakeMembershipAccessProvider(), new NoSupplierRouter(), StockEngine(db),
+                NullLogger<GetProductsQueryHandler>.Instance)
+            .Handle(new GetProductsQuery(1, 50, null, null, null, null), CancellationToken.None)).Value.Items.Single(p => p.Id == active.Id).CollectionIds;
+
+        Assert.Equal([collection], await SentAsync(StaffPermissions()));
+        Assert.Empty(await SentAsync(FakeCurrentUserPermissions.None) ?? []);
+    }
+
+    [Fact]
+    public async Task ProductById_InternalCategories_AreOnlySentToStaff()
+    {
+        var (db, active, _, _) = await SeedAsync();
+        var collection = Guid.NewGuid();
+        db.ProductCollectionItems.Add(active.AddToCollection(collection)!);
+        await db.SaveChangesAsync();
+        async Task<IReadOnlyList<Guid>?> SentAsync(FakeCurrentUserPermissions who) =>
+            (await new GetProductByIdQueryHandler(db, new FakeCurrentUserService(null), who, new FakeMembershipAccessProvider())
+                .Handle(new GetProductByIdQuery(active.Id), CancellationToken.None)).Value.CollectionIds;
+
+        Assert.Equal([collection], await SentAsync(StaffPermissions()));
+        Assert.Empty(await SentAsync(FakeCurrentUserPermissions.None) ?? []);
+    }
+
+    [Fact]
+    public async Task ProductList_ForCustomers_SortsByThePriceOfTheVariants()
+    {
+        var (db, active, _, _) = await SeedAsync();
+        var free = Product.Create("بلا سعر", "No price of its own", "d", "d", 0m, active.CategoryId);
+        free.Activate();
+        var variant = ProductVariant.Create(free.Id, "ONLY-ONE", priceOverride: active.Price + 1000m);
+        variant.Activate();
+        db.AddRange(free, variant);
+        await db.SaveChangesAsync();
+        var handler = new GetProductsQueryHandler(
+            db, new FakeCurrentUserService(null), FakeCurrentUserPermissions.None, new FakeMembershipAccessProvider(), new NoSupplierRouter(), StockEngine(db),
+            NullLogger<GetProductsQueryHandler>.Instance);
+
+        var items = (await handler.Handle(new GetProductsQuery(1, 50, null, null, null, ProductSortBy.PriceAsc), CancellationToken.None)).Value.Items;
+
+        Assert.Equal([active.Id, free.Id], items.Select(p => p.Id));
+    }
+
+    [Fact]
     public async Task ProductList_Admin_StillSeesEveryStatus()
     {
         var (db, _, _, _) = await SeedAsync();

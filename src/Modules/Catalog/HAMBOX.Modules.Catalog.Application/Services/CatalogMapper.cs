@@ -64,7 +64,7 @@ internal static class CatalogMapper
             primaryImageUrl,
             images,
             product.CreatedOnUtc,
-            CollectionIds: product.Collections.Select(pc => pc.CollectionId).ToList(),
+            CollectionIds: isAdminContext ? product.Collections.Select(pc => pc.CollectionId).ToList() : [],
             DisplayImageUrl: displayImage.Url,
             DisplayImageSource: displayImage.Source,
             PublicReleaseOnUtc: product.PublicReleaseOnUtc,

@@ -96,4 +96,50 @@ public sealed class VariantPriceRuleTests(CatalogImportHarness harness) : IClass
             new BulkUpdateProductVariantsCommand(seed.Product, [seed.Priced, seed.Free], 4m, ProductVariantStatus.Active), CancellationToken.None)).Value);
         Assert.Equal("Active,Active,Draft", await StatusesAsync(seed));
     }
+
+    private sealed class Everything : ICurrentUserPermissions
+    {
+        public bool Has(string permission) => true;
+    }
+
+    private async Task<string> SaveAsync(Guid variantId, decimal? price, ProductVariantStatus status, int sortOrder = 0)
+    {
+        await using var db = harness.NewContext();
+        var sku = (await db.ProductVariants.AsNoTracking().SingleAsync(v => v.Id == variantId)).Sku;
+        var result = await new UpdateProductVariantCommandHandler(db, new Nobody(), new Everything()).Handle(
+            new UpdateProductVariantCommand(variantId, sku, null, price, null, sortOrder, status, true, null, 5, []), CancellationToken.None);
+        return result.IsSuccess ? "saved" : result.Error.Code;
+    }
+
+    [Fact]
+    public async Task SavingAVariantFromItsOwnForm_CannotLeaveItOnSaleForNothing()
+    {
+        var seed = await SeedAsync();
+
+        Assert.Equal(CatalogErrors.VariantNeedsPrice.Code, await SaveAsync(seed.Free, null, ProductVariantStatus.Active));
+        Assert.Equal("saved", await SaveAsync(seed.Priced, 5m, ProductVariantStatus.Active));
+        Assert.Equal(CatalogErrors.VariantNeedsPrice.Code, await SaveAsync(seed.Priced, null, ProductVariantStatus.Active));
+        Assert.Equal("Active,Draft,Draft", await StatusesAsync(seed));
+        await using (var db = harness.NewContext())
+        {
+            Assert.Equal(5m, (await db.ProductVariants.SingleAsync(v => v.Id == seed.Priced)).PriceOverride);
+        }
+
+        // Taking it off sale may clear the price, and a supplier's variant gets its price from the supplier.
+        Assert.Equal("saved", await SaveAsync(seed.Priced, null, ProductVariantStatus.Inactive));
+        Assert.Equal("saved", await SaveAsync(seed.FromSupplier, null, ProductVariantStatus.Active));
+    }
+
+    [Fact]
+    public async Task AVariantThatWasAlreadyOnSaleForNothing_CanStillBeEdited()
+    {
+        var seed = await SeedAsync();
+        await using (var db = harness.NewContext())
+        {
+            (await db.ProductVariants.SingleAsync(v => v.Id == seed.Free)).Activate();
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal("saved", await SaveAsync(seed.Free, null, ProductVariantStatus.Active, sortOrder: 7));
+    }
 }

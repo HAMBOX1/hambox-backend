@@ -14,7 +14,7 @@ nothing here is deployed until it says so.
 | 3 | No silent partial import; explicit approval | Done |
 | 3 | Unchanged re-import is a no-op; 10,000 rows | Done |
 | 3 | A product is never identified by its name alone; a copy ("Rename") obeys the rules of a new product; a skipped row has no effect | Done |
-| 3 | Return the persisted SKU and an outcome per row in the import result | Done, not deployed. See CATALOG_IMPORT_UPDATE_RULES.md |
+| 3 | Return the persisted SKU and an outcome per row in the import result | Done, deployed 2026-12-23. See CATALOG_IMPORT_UPDATE_RULES.md |
 | 3 | Conditional option groups, same value in two groups, labels round trip | Done |
 | 2 | Move variants to a new or existing parent through Excel, keeping codes, prices, instructions, supplier links and carts | Done |
 | 2 | A name typed on a Variant row counts when `OwnFields` lists it; otherwise the import says it was not saved | Done, deployed 2026-12-22 |
@@ -27,7 +27,7 @@ nothing here is deployed until it says so.
 | 6 | Filter Lists & Order Excel round trip, variants' filter values and purchase limits in Excel | Done, deployed 2026-12-22. See CATALOG_IMPORT_UPDATE_RULES.md |
 | 7–8 | Storefront filter logic and experience: several categories, same-variant matching, counts, phone panel, shareable address, admin preview | Mostly done, deployed 2026-12-23. See CATALOG_STOREFRONT_FILTERS.md. An empty public category can be shown on purpose (section 9). Missing: real filter lists are still to be entered: with no default list, All Items shows every filter that has products |
 | 9 | Hybrid 03 navigation: three tabs, View all, brands A–Z, icons, banners, schedule, preview, undo; showing an empty category on purpose | Done, deployed 2026-12-23. See CATALOG_STORE_MENU.md. The admin still has to load the approved menu, link what was not recognised and save. Missing: logos beside brands (filter values have no picture) |
-| all | Arabic text for the import wizard and its messages | Done, not deployed: wizard, export page, import jobs, row errors, warnings, results and refused requests |
+| all | Arabic text for the import wizard and its messages | Done, deployed 2026-12-23: wizard, export page, import jobs, row errors, warnings, results and refused requests |
 
 ## Appendix A acceptance tests (catalog engine)
 

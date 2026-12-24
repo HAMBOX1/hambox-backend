@@ -109,7 +109,10 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
             sortBy = null;
         }
 
-        query = ApplySort(query, sortBy);
+        // On the store a product costs what its card says; the admin list keeps the product's own price.
+        query = storefront is not null && sortBy is ProductSortBy.PriceAsc or ProductSortBy.PriceDesc
+            ? ProductOffers.ByPrice(_dbContext, query, descending: sortBy is ProductSortBy.PriceDesc).ThenByDescending(p => p.CreatedOnUtc)
+            : ApplySort(query, sortBy);
 
         var totalCount = await query.CountAsync(cancellationToken);
 
@@ -192,7 +195,7 @@ internal sealed class GetProductsQueryHandler : IRequestHandler<GetProductsQuery
                     null,
                     r.CreatedOnUtc,
                     0,
-                    r.CollectionIds,
+                    IsStaff ? r.CollectionIds : [],
                     displayImage.Url,
                     displayImage.Source,
                     r.PublicReleaseOnUtc,
